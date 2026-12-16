@@ -62,11 +62,15 @@ Request (common fields +):
 | `client_ip` | string | No | End-user IP |
 | `extra` | object | No | Extension, participates in signing; may include `customer`: `{first_name,last_name,name,email,phone}` (`extra.customer` subfields and known top-level keys `extra.name/email/phone/bank_branch/bank_province/bank_city` reject `""` or `null` with `100001`) |
 
-Response `data`: `order_no, out_order_no, amount(int64), currency, pay_url(nullable, H5 payment link — open directly when non-empty), qrcode_content(nullable, raw QR payload — render as a QR code as-is without wrapping in another link), pay_params(nullable, App wake link such as gcash://xxxxxx — launch directly without re-encoding or passing to an SDK), expire_at(nullable UTC ISO8601 YYYY-MM-DDTHH:mm:ss.sssZ), status(pending|success|failed)`. On synchronous `code=0`, at least one of the three payment entries is non-empty and the others are `null`; opening/launching is not confirmation of credit — rely on order query or callback `success`. If the upstream channel rejects order creation, the order is already marked `failed` and `out_order_no` is occupied; the API returns **`300415`** (do not retry with the same `out_order_no` — create a new order with a fresh `out_order_no`).
+Response `data`: `order_no, out_order_no, amount(int64), currency, pay_url(nullable, H5 payment link — open directly when non-empty), qrcode_content(nullable, raw QR payload — render as a QR code as-is without wrapping in another link), pay_params(nullable, App wake link such as gcash://xxxxxx — launch directly without re-encoding or passing to an SDK), expire_at(nullable UTC ISO8601 YYYY-MM-DDTHH:mm:ss.sssZ), status(pending|success|failed)`. When `code=0` and `status=pending`, at least one payment entry is available. Confirm payment by checking for `success` in the query response or callback. If the order already has `status=success`, do not prompt the customer to pay again. If the upstream channel rejects order creation, the order is already marked `failed` and `out_order_no` is occupied; the API returns **`300415`** (do not retry with the same `out_order_no` — create a new order with a fresh `out_order_no`).
+
+**Accepted orders without a payment entry.** The SDK reports a business error for `300417` (manual review, `data.sub_state=reviewing`) and `300418` (upstream accepted, `data.sub_state=entry_pending`). Go returns an `*APIError`. The other SDKs raise a business exception. Both codes mean the order already exists. Keep the original `out_order_no` and poll `/merchant/pay/query`. Do not submit another order or switch channels.
 
 ### POST `/merchant/pay/query` — query a collection order (key: pay)
 Request: `order_no` or `out_order_no` (**either one, at least one**).
 Response `data`: `order_no, out_order_no, amount(int64), actual_amount(int64, guaranteed non-null when status=success, nullable otherwise — end-user's actual paid amount, primary basis for crediting and reconciliation), fee_amount(int64, guaranteed non-null when status=success, nullable otherwise), net_amount(int64, guaranteed non-null when status=success, nullable otherwise; actual paid − fee), currency, status(pending|success|failed), channel_order_no(always null; use order_no or out_order_no for order queries and correlation), paid_at(nullable UTC ISO8601), notify_status(pending|success|failed)`.
+
+While `status=pending`, `sub_state` can be `reviewing`, `entry_pending` or `ready`. When it is `ready`, use the available `pay_url`, `qrcode_content` or `pay_params`. Stop polling when the order reaches `success` or `failed`.
 
 ### POST `/merchant/pay-methods/query` — available pay methods (key: pay)
 Request: `country` (optional).
@@ -183,6 +187,8 @@ Delivery triggers & retry policy:
 | 100106 | 200 | Too many auth failures (rate limited; same merchant_no + IP fails auth 60 times within 60s) |
 | 100107 | 200 | System under maintenance (HTTP 200 envelope with `Retry-After` header; during `write_only` maintenance local read endpoints stay available except `payout/proof/query`, which queries upstream channels; during `full` maintenance all endpoints except `/version` pause) |
 | 100108 | 429 | Too many landing-page reads (> 6000 calls per IP per 60s; `Retry-After` header included) |
+| 210004 | 200 | Collection orders are paused for this merchant. This request created no order. If an earlier request timed out, query it by `out_order_no` before taking further action. |
+| 210005 | 200 | Payout orders are paused for this merchant. This request created no order. If an earlier request timed out, query it by `out_payout_no` before taking further action. |
 | 300101 | 200 | Duplicate collection order number (rejected whenever out_order_no already exists, regardless of parameter equality; query first when the result is unknown, and use a new number to re-submit) |
 | 300201 | 200 | Duplicate payout order number (rejected whenever out_payout_no already exists, regardless of parameter equality) |
 | 300301 | 200 | Order does not exist |
@@ -203,6 +209,8 @@ Delivery triggers & retry policy:
 | 300411 | 200 | Receipt generation failed |
 | 300415 | 200 | Upstream channel rejected order creation (collection order is already marked `failed` and `out_order_no` is occupied; non-retryable — use a new `out_order_no` to re-submit) |
 | 300416 | 200 | Payout receipt not supported in the current environment or channel (including test credentials; non-retryable) |
+| 300417 | 200 | Collection order accepted for manual review (`reviewing`). Query the existing order. Do not resubmit. |
+| 300418 | 200 | Upstream accepted the collection order. The payment entry is pending (`entry_pending`). Query the existing order. Do not switch channels or resubmit. |
 | 300501 | 200 | Insufficient balance |
 
 > Error codes are authoritative on the server side and may be added; each language's `appendix/error-codes.*` is synced with the server. SDK exceptions carry the raw `code`/`message`/`data` and HTTP status code for the caller to judge — do not exhaustively hard-code branches.

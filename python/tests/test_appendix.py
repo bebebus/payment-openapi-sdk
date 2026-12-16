@@ -62,6 +62,11 @@ class TestAppendix(unittest.TestCase):
         self.assertNotIn("210002", codes)
         self.assertIn("300308", codes)
         self.assertIn("300309", codes)
+        for code in ("210004", "210005", "300417", "300418"):
+            with self.subTest(code=code):
+                entries = [e for e in errors if e["code"] == code]
+                self.assertEqual(len(entries), 1)
+                self.assertEqual(entries[0]["retryable"], "no")
         for e in errors:
             expected = known_non_200.get(e["code"], 200)
             self.assertEqual(e["http"], expected, f"{e['code']} http={e['http']}")
