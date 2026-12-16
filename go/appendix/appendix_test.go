@@ -97,4 +97,18 @@ func TestErrorCodes(t *testing.T) {
 	if !found100107 {
 		t.Fatal("missing 100107")
 	}
+	for _, code := range []string{"210004", "210005", "300417", "300418"} {
+		count := 0
+		for _, e := range ErrorCodes {
+			if e.Code == code {
+				count++
+				if e.Retryable != "no" {
+					t.Errorf("%s retryable=%s, want no", code, e.Retryable)
+				}
+			}
+		}
+		if count != 1 {
+			t.Errorf("%s occurs %d times, want 1", code, count)
+		}
+	}
 }

@@ -7,6 +7,7 @@ import cloud.cniia.openapi.sdk.Client;
 import cloud.cniia.openapi.sdk.Environment;
 import cloud.cniia.openapi.sdk.TransportException;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,6 +38,7 @@ public class VectorTest {
         String json = new String(Files.readAllBytes(vectorsPath), StandardCharsets.UTF_8);
 
         runVectorTests(json);
+        runErrorCodeTests(vectorsPath.resolveSibling("java/appendix/error-codes.json"));
         runCallbackTests();
         runMiscTests();
 
@@ -48,6 +50,22 @@ public class VectorTest {
             System.exit(1);
         }
         System.out.println("ALL PASS");
+    }
+
+    private static void runErrorCodeTests(Path appendix) throws IOException {
+        List<?> errors = (List<?>) Json.parseObject(Files.readString(appendix)).get("errors");
+        for (String code : List.of("210004", "210005", "300417", "300418")) {
+            int count = 0;
+            for (Object item : errors) {
+                Map<?, ?> entry = (Map<?, ?>) item;
+                if (code.equals(entry.get("code"))) {
+                    count++;
+                    assertEquals(code + " HTTP", 200L, entry.get("http"));
+                    assertEquals(code + " retryable", "no", entry.get("retryable"));
+                }
+            }
+            assertEquals(code + " 仅出现一次", 1, count);
+        }
     }
 
     // ---------------- (a) 向量：base 与 sign ----------------

@@ -19,5 +19,10 @@ test('appendix/error-codes.json 含错误码总表', () => {
   assert.ok(!doc.errors.some((e) => e.code === '200002' || e.code === '210002'));
   assert.ok(doc.errors.some((e) => e.code === '300308' && e.retryable === 'no'));
   assert.ok(doc.errors.some((e) => e.code === '300309' && e.retryable === 'no'));
+  for (const code of ['210004', '210005', '300417', '300418']) {
+    const entries = doc.errors.filter((e) => e.code === code);
+    assert.equal(entries.length, 1, code);
+    assert.equal(entries[0].retryable, 'no', code);
+  }
   assert.ok(doc.errors.every((e) => e.http === (knownNon200[e.code] ?? 200)));
 });

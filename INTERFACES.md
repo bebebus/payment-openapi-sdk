@@ -62,11 +62,15 @@ SDK 设计：`Environment.SANDBOX` 内置本地预设基址；`Environment.PRODU
 | `client_ip` | string | 否 | 终端用户 IP |
 | `extra` | object | 否 | 扩展，参与签名；可含 `customer`：`{first_name,last_name,name,email,phone}`（`extra.customer` 子字段及顶层已知键 `extra.name/email/phone/bank_branch/bank_province/bank_city` 均不可为空串 `""` 或 `null`，否则返回 `100001`） |
 
-响应 `data`：`order_no, out_order_no, amount(int64), currency, pay_url(可空，H5 支付链接，非空时直接打开), qrcode_content(可空，二维码原串，非空时原样生成二维码，勿再包链接), pay_params(可空，App 唤醒链接如 gcash://xxxxxx，非空时直接唤起，勿再编码或交给 SDK), expire_at(可空 UTC ISO8601 YYYY-MM-DDTHH:mm:ss.sssZ), status(pending|success|failed)`。同步下单 `code=0` 时三项支付入口至少一项非空，其余为 `null`；唤起/打开不等于已入账，仍以查单或回调 `success` 为准。若上游渠道拒单，订单已置为 `failed` 并占用该 `out_order_no`，接口返回 **`300415`**（不可用原单号重试，须更换新 `out_order_no` 重新发起）。
+响应 `data`：`order_no, out_order_no, amount(int64), currency, pay_url(可空，H5 支付链接，非空时直接打开), qrcode_content(可空，二维码原串，非空时原样生成二维码，勿再包链接), pay_params(可空，App 唤醒链接如 gcash://xxxxxx，非空时直接唤起，勿再编码或交给 SDK), expire_at(可空 UTC ISO8601 YYYY-MM-DDTHH:mm:ss.sssZ), status(pending|success|failed)`。同步下单返回 `code=0` 且 `status=pending` 时，三项支付入口至少一项非空。入账以查单或回调的 `success` 为准。若下单已返回 `status=success`，无需再次引导用户支付。若上游渠道拒单，订单已置为 `failed` 并占用该 `out_order_no`，接口返回 **`300415`**（不可用原单号重试，须更换新 `out_order_no` 重新发起）。
+
+**订单已受理但暂时没有支付入口。** SDK 收到 `300417`（人工审核中，`data.sub_state=reviewing`）或 `300418`（上游已受理，`data.sub_state=entry_pending`）时会报告业务错误（Go 返回 `*APIError`，其他语言抛出业务异常）。两种情况下订单都已存在，请用原 `out_order_no` 轮询 `/merchant/pay/query`，不要重复下单或切换渠道。
 
 ### POST `/merchant/pay/query` — 代收查单（密钥：pay）
 请求：`order_no` 或 `out_order_no`（**二选一，至少一个**）。
 响应 `data`：`order_no, out_order_no, amount(int64), actual_amount(int64，status=success 时保证非空，其余态可空；用户实付，入账与对账主依据), fee_amount(int64，status=success 时保证非空，其余态可空), net_amount(int64，status=success 时保证非空，其余态可空；实付-手续费), currency, status(pending|success|failed), channel_order_no(始终为 null；订单查询和业务关联请使用 order_no 或 out_order_no), paid_at(可空 UTC ISO8601), notify_status(pending|success|failed)`。
+
+当 `status=pending` 时，`sub_state` 可能为 `reviewing`、`entry_pending` 或 `ready`。进入 `ready` 后读取可用的 `pay_url`、`qrcode_content` 或 `pay_params`。订单进入 `success` 或 `failed` 后停止轮询。
 
 ### POST `/merchant/pay-methods/query` — 可用支付方式（密钥：pay）
 请求：`country`（可选）。
@@ -183,6 +187,8 @@ SDK 设计：`Environment.SANDBOX` 内置本地预设基址；`Environment.PRODU
 | 100106 | 200 | 鉴权失败次数过多（限流；同 merchant_no + IP 60s 内失败达 60 次） |
 | 100107 | 200 | 系统维护中（HTTP 200 信封，附带 `Retry-After` 响应头；停写维护时本地只读查询仍可用，但 `payout/proof/query` 因回源上游也会暂停；全量维护时除 `/version` 外均暂停） |
 | 100108 | 429 | 落地页读单过于频繁（同 IP 每 60 秒超 6000 次；响应头含 `Retry-After`） |
+| 210004 | 200 | 商户已暂停代收下单，本次请求未建单。若此前请求超时，先用原 `out_order_no` 查单，确认结果后再处理。 |
+| 210005 | 200 | 商户已暂停代付下单，本次请求未建单。若此前请求超时，先用原 `out_payout_no` 查单，确认结果后再处理。 |
 | 300101 | 200 | 代收单号重复（同 out_order_no 已存在即拒，无论参数是否相同；结果未知先查单，重下须换新单号） |
 | 300201 | 200 | 代付单号重复（同 out_payout_no 已存在即拒，无论参数是否相同） |
 | 300301 | 200 | 订单不存在 |
@@ -203,6 +209,8 @@ SDK 设计：`Environment.SANDBOX` 内置本地预设基址；`Environment.PRODU
 | 300411 | 200 | 收据生成失败 |
 | 300415 | 200 | 上游渠道拒绝下单（代收单已标记 `failed` 且 `out_order_no` 已被占用，不可重试；如需重下请更换新 `out_order_no`） |
 | 300416 | 200 | 当前环境或渠道不支持代付收据（含测试密钥场景，不可重试） |
+| 300417 | 200 | 代收订单已受理，正在人工审核（`reviewing`）。请查询原单，勿重复下单。 |
+| 300418 | 200 | 上游已受理代收订单，支付入口尚未就绪（`entry_pending`）。请查询原单，勿切换渠道或重复下单。 |
 | 300501 | 200 | 余额不足 |
 
 > 错误码以服务端为准，可能新增；各语言附录 `appendix/error-codes.*` 与服务端同步，SDK 异常均携带原始 `code`/`message`/`data` 与 HTTP 状态码供调用方判断，不要穷举写死分支。
