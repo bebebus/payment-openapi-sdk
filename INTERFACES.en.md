@@ -4,6 +4,8 @@
 
 For signing, see [`SIGNING.md`](./SIGNING.en.md). This file defines the environment addresses, authentication, request/response fields for all endpoints, callbacks, and error codes.
 
+- **Protocol name**: `bebebus` (universal across all platforms; before integrating, check whether your system already supports this protocol and, if so, simply configure the API domain and merchant credentials).
+
 ## 1. Environments and Base URLs
 
 | Environment | Base URL | Description |
