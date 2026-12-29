@@ -10,6 +10,8 @@ Provides five SDKs in **PHP / Python / Java / Go / Node.js** for the merchant pa
 
 Design principles: **zero third-party dependencies** (only each language's standard library / official built-ins: HTTP, JSON, HMAC, test framework), **all 15 signed business endpoints** (7 collection + 6 payout + 2 ticket, all on the v1 base; plus non-signed endpoints such as `/version`, receipt download, and landing-page read endpoints), **dual environments (sandbox/production)**, **byte-for-byte identical signing across languages** (the same signature test vectors pass green in all five).
 
+> **Protocol name: `bebebus` (universal across all platforms)** — Before integrating, check whether your system already supports the `bebebus` protocol; if so, simply configure the platform API domain (`baseUrl`) and merchant credentials without re-implementing.
+
 ## Directory Structure
 
 ```
