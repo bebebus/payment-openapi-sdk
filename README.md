@@ -49,7 +49,7 @@ npm / PyPI / Packagist / Go 四套上架对应包索引（scoped 到 `bebebus`�
 | Node.js | Node.js >= 18（仅 ESM） | `npm i @bebebus/merchant-openapi-sdk`；`import { Client } from '@bebebus/merchant-openapi-sdk'` | `node:https` / `node:http` | `cd nodejs && node --test` |
 | Python | Python >= 3.8 | `pip install bebebus-merchant-openapi-sdk`；`from openapi_sdk import Client` | `urllib.request` | `cd python && python3 -m unittest discover -s tests` |
 | PHP | PHP >= 8.1 | `composer require bebebus/merchant-openapi-sdk`；命名空间 `Merchant\Openapi` | cURL 扩展 | `cd php && php tests/run.php` |
-| Go | Go >= 1.21 | `go get github.com/bebebus/SDK/go/v2@v2.3.1`；`import openapi "github.com/bebebus/SDK/go/v2"` | `net/http` | `cd go && go test -count=1 ./...` |
+| Go | Go >= 1.21 | `go get github.com/bebebus/SDK/go/v2@v2.4.0`；`import openapi "github.com/bebebus/SDK/go/v2"` | `net/http` | `cd go && go test -count=1 ./...` |
 | Java | JDK >= 17 | **源码引入（不发 Maven）**；`import cloud.cniia.openapi.sdk.Client` | `java.net.http.HttpClient` | `cd java && bash run-tests.sh` |
 
 > Go 测试读取外部 `test-vectors.json`，`go test` 的缓存不追踪该文件，**改向量后用 `-count=1`** 强制重跑。
@@ -70,7 +70,7 @@ npm / PyPI / Packagist / Go 四套上架对应包索引（scoped 到 `bebebus`�
 
 建单、查询和回复回调都只用工单密钥，包括代付订单的工单。重置工单密钥后，立即更新调用端和回调接收端。重置支付凭据后，工单密钥不变，但要同步更新工单客户端的 `api_key`。
 
-此处 1.5.0 是 OpenAPI 协议版本。接入工单前请确认所用 SDK 支持独立工单密钥，已发布的 SDK 2.3.1 仍使用旧签名，无法对接新版工单接口。
+OpenAPI 1.5.0 的工单接口需要 SDK 2.4.0 或更高版本。SDK 2.3.1 及更早版本使用旧签名，无法对接新版工单接口。
 
 ## 环境
 

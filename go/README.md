@@ -10,15 +10,15 @@ HMAC-SHA256 签名、双环境配置、回调时序安全验签。仅用 Go 标�
 
 - module：`github.com/bebebus/SDK/go/v2`（Go 语义化导入版本，2.0.0 起模块路径带 `/v2`）
 - package：`openapi`
-- Go：1.26（`go.mod` 声明，向下兼容 1.21+ 的标准库特性）
+- Go 1.21 或更高版本
 
-## 引入（无需安装依赖）
+## 引入
 
-本 SDK 不依赖任何外部包。两种用法：
+在项目目录中安装 SDK。
 
-1. 直接拷贝本 `go/` 目录到你的工程并按模块路径导入；或
-2. 在自己的 `go.mod` 里 `require github.com/bebebus/SDK/go/v2 v0.0.0` 后用 `replace`
-   指向本地路径（私有未发布时）：
+```bash
+go get github.com/bebebus/SDK/go/v2@v2.4.0
+```
 
 ```go
 import "github.com/bebebus/SDK/go/v2"

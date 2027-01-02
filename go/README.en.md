@@ -10,15 +10,15 @@ HMAC-SHA256 signing, dual-environment configuration, and timing-safe callback si
 
 - module: `github.com/bebebus/SDK/go/v2` (Go semantic import versioning; the module path carries `/v2` starting at 2.0.0)
 - package: `openapi`
-- Go: 1.26 (declared in `go.mod`; backward-compatible with standard-library features of 1.21+)
+- Go 1.21 or later
 
-## Importing (no dependency installation needed)
+## Installation
 
-This SDK depends on no external package. Two ways to use it:
+Install the SDK in your Go project.
 
-1. Copy this `go/` directory into your project and import it by its module path; or
-2. Add `require github.com/bebebus/SDK/go/v2 v0.0.0` to your own `go.mod` and use `replace`
-   to point at a local path (while it is private and unpublished):
+```bash
+go get github.com/bebebus/SDK/go/v2@v2.4.0
+```
 
 ```go
 import "github.com/bebebus/SDK/go/v2"

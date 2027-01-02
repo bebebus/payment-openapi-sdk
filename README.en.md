@@ -40,7 +40,7 @@ npm / PyPI / Packagist / Go are published to their respective package indexes (s
 | Node.js | Node.js >= 18 (ESM only) | `npm i @bebebus/merchant-openapi-sdk`; `import { Client } from '@bebebus/merchant-openapi-sdk'` | `node:https` / `node:http` | `cd nodejs && node --test` |
 | Python | Python >= 3.8 | `pip install bebebus-merchant-openapi-sdk`; `from openapi_sdk import Client` | `urllib.request` | `cd python && python3 -m unittest discover -s tests` |
 | PHP | PHP >= 8.1 | `composer require bebebus/merchant-openapi-sdk`; namespace `Merchant\Openapi` | cURL extension | `cd php && php tests/run.php` |
-| Go | Go >= 1.21 | `go get github.com/bebebus/SDK/go/v2@v2.3.1`; `import openapi "github.com/bebebus/SDK/go/v2"` | `net/http` | `cd go && go test -count=1 ./...` |
+| Go | Go >= 1.21 | `go get github.com/bebebus/SDK/go/v2@v2.4.0`; `import openapi "github.com/bebebus/SDK/go/v2"` | `net/http` | `cd go && go test -count=1 ./...` |
 | Java | JDK >= 17 | **Source import (NOT published to Maven)**; `import cloud.cniia.openapi.sdk.Client` | `java.net.http.HttpClient` | `cd java && bash run-tests.sh` |
 
 > The Go tests read the external `test-vectors.json`, and `go test`'s cache does not track that file, so **after changing the vectors use `-count=1`** to force a re-run.
@@ -61,7 +61,7 @@ Open **Security Center → OpenAPI Integration → Ticket secret** in the mercha
 
 Use the ticket secret for creation, queries and reply callbacks, including tickets about payouts. After rotating the ticket secret, update both the client and the callback receiver immediately. Resetting payment credentials changes the shared `api_key`. Update it in the ticket client and keep the existing ticket secret.
 
-1.5.0 refers to the OpenAPI protocol. Choose an SDK with ticket secret support. Published SDK 2.3.1 uses the old signature and cannot handle tickets under this contract.
+For tickets on OpenAPI 1.5.0, use SDK 2.4.0 or later. SDK 2.3.1 and earlier use the old signature and cannot handle tickets under this contract.
 
 ## Environment
 
