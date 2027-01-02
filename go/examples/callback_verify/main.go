@@ -2,9 +2,10 @@
 
 // 示例：回调验签 + 幂等处理 + 正确应答（验签+处理代码片段，非常驻 HTTP 服务）。
 //
-// 演示两类回调各一次：
+// 演示三类回调：
 //   - 代收回调：用 api_secret_pay 验签；
 //   - 代付回调：用 api_secret_payout 验签。
+//   - 工单回复：用 api_secret_ticket 验签，按 reply_id 去重。
 //
 // 真实接入时，把 handlePayCallback / handlePayoutCallback 挂到你的 HTTP 路由处理器即可：
 // 拿原始 body → 解析 → verifyCallback（时序安全）→ 按 status 幂等处理 → 回 HTTP 200 + 纯文本 success。
@@ -24,7 +25,8 @@ import (
 
 const (
 	secretPay    = "sk_test_0123456789abcdef0123456789abcdef"
-	secretPayout = "sk_test_0123456789abcdef0123456789abcdef"
+	secretPayout = "sk_test_payout"
+	secretTicket = "sk_test_ticket"
 )
 
 func main() {
@@ -33,6 +35,7 @@ func main() {
 		APIKey:       "ak_demo_key",
 		SecretPay:    secretPay,
 		SecretPayout: secretPayout,
+		SecretTicket: secretTicket,
 	})
 
 	// —— 演示 1：构造一段合法的「代收回调」并验签处理 ——
@@ -72,6 +75,27 @@ func main() {
 
 	fmt.Println("== 代付回调 ==")
 	demoHandle(client.VerifyPayoutCallback, payoutBody)
+
+	// 代付订单的工单回复也只用工单密钥。
+	ticketBody := signedCallbackBody(map[string]any{
+		"event_id": "evt_ticket_reply_3", "notify_timestamp": 1736079000,
+		"merchant_no": "M00000001", "ticket_no": "WO202501010001", "reply_id": 3,
+		"order_no": "W202501010001", "order_type": "payout", "status": "replied", "content": "已核实到账",
+	}, secretTicket)
+	status, reply := processTicketReply(client, ticketBody)
+	fmt.Printf("== 工单回复 ==\nHTTP %d, body=%q\n", status, reply)
+}
+
+func processTicketReply(client *openapi.Client, rawBody []byte) (int, string) {
+	payload, err := parseJSONObject(rawBody)
+	if err != nil || payload["reply_id"] == nil {
+		return http.StatusBadRequest, "bad request"
+	}
+	if !client.VerifyIssueTicketCallback(payload) {
+		return http.StatusForbidden, "invalid sign"
+	}
+	// 在此按 reply_id 幂等保存每条回复，提交成功后再应答。工单不改变支付状态。
+	return http.StatusOK, "success"
 }
 
 // demoHandle 模拟一次回调进入：解析 → 验签 → 幂等处理 → 应答。

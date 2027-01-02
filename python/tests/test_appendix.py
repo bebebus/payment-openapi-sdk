@@ -31,6 +31,7 @@ class TestAppendix(unittest.TestCase):
             "api_key",
             "api_secret_pay",
             "api_secret_payout",
+            "api_secret_ticket",
             "base_url",
             "timeout",
         ):

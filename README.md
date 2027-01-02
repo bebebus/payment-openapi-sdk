@@ -6,7 +6,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/bebebus/payment-openapi-sdk/badge)](https://scorecard.dev/viewer/?uri=github.com/bebebus/payment-openapi-sdk)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13569/badge)](https://www.bestpractices.dev/projects/13569)
 
-为商户支付开放接口（代收 / 代付 / 回调）提供 **PHP / Python / Java / Go / Node.js** 五套 SDK。
+为商户支付开放接口（代收 / 代付 / 工单 / 回调）提供 **PHP / Python / Java / Go / Node.js** 五套 SDK。
 
 设计原则：**零第三方依赖**（仅用各语言标准库/官方内建：HTTP、JSON、HMAC、测试框架），
 **全部 15 个签名业务端点**（代收 7 + 代付 6 + 工单 2，均只存在于 v1 Base；另有 `/version`、回单下载、落地页只读等非签名端点），
@@ -28,10 +28,10 @@ SDK/
 ├── ROADMAP.md           # 未来一年的维护方向
 ├── UPGRADING.md         # 安装版本、升级与 1.x 迁移
 ├── RELEASE_NOTES.md     # 各版本面向用户的变更摘要
-├── test-vectors.json    # 跨语言签名「标准答案」向量（13 条；五套单测都断言它）
+├── test-vectors.json    # 跨语言签名「标准答案」向量（16 条，五种语言均验证）
 ├── appendix/            # 附录配置与国家/币种/银行代码参考表、JSON、CSV
 ├── _tooling/
-│   └── generate-vectors.mjs   # 向量生成器（经三处权威实现交叉校验后产出）
+│   └── generate-vectors.mjs   # 向量生成器（含工单请求和回复）
 ├── nodejs/   # Node.js (ESM)         —— node:https/http + node:crypto + node:test
 ├── python/   # Python 3             —— urllib.request + hmac/hashlib + unittest
 ├── php/      # PHP 8                —— cURL/ext-json + hash_hmac + 自写零依赖 runner
@@ -49,7 +49,7 @@ npm / PyPI / Packagist / Go 四套上架对应包索引（scoped 到 `bebebus`�
 | Node.js | Node.js >= 18（仅 ESM） | `npm i @bebebus/merchant-openapi-sdk`；`import { Client } from '@bebebus/merchant-openapi-sdk'` | `node:https` / `node:http` | `cd nodejs && node --test` |
 | Python | Python >= 3.8 | `pip install bebebus-merchant-openapi-sdk`；`from openapi_sdk import Client` | `urllib.request` | `cd python && python3 -m unittest discover -s tests` |
 | PHP | PHP >= 8.1 | `composer require bebebus/merchant-openapi-sdk`；命名空间 `Merchant\Openapi` | cURL 扩展 | `cd php && php tests/run.php` |
-| Go | Go >= 1.21 | `go get github.com/bebebus/SDK/go/v2@v2.3.1`；`import openapi "github.com/bebebus/SDK/go/v2"` | `net/http` | `cd go && go test -count=1 ./...` |
+| Go | Go >= 1.21 | `go get github.com/bebebus/SDK/go/v2@v2.4.0`；`import openapi "github.com/bebebus/SDK/go/v2"` | `net/http` | `cd go && go test -count=1 ./...` |
 | Java | JDK >= 17 | **源码引入（不发 Maven）**；`import cloud.cniia.openapi.sdk.Client` | `java.net.http.HttpClient` | `cd java && bash run-tests.sh` |
 
 > Go 测试读取外部 `test-vectors.json`，`go test` 的缓存不追踪该文件，**改向量后用 `-count=1`** 强制重跑。
@@ -58,11 +58,19 @@ npm / PyPI / Packagist / Go 四套上架对应包索引（scoped 到 `bebebus`�
 
 **代收**：`payCreate`（下单，`pay_method` 必填）、`payQuery`（查单）、`payMethodsQuery`（可用支付方式）、`groupsQuery`（兼容别名）、`countriesQuery`（可用国家）、`balanceQuery`（余额）、`payTestComplete`（测试单完成，仅测试密钥）
 **代付**：`payoutCreate`（`pay_method` 必填，不收 `channel_code`）、`payoutQuery`、`payoutBanksQuery`（可用银行）、`payoutProofQuery`（凭证）、`payoutReceiptQuery`（收据）、`payoutTestComplete`（测试单完成，仅测试密钥）
-**工单**：`issueTicketCreate`、`issueTicketQuery`（代收密钥；`notify_url` 可选）
-**回调**：`verifyPayCallback` / `verifyPayoutCallback` / `verifyIssueTicketCallback`（验签，时序安全比较；工单回复与代收共用 `api_secret_pay`）
+**工单**：`issueTicketCreate`、`issueTicketQuery`（独立工单密钥，`notify_url` 可选）
+**回调**：`verifyPayCallback` / `verifyPayoutCallback` / `verifyIssueTicketCallback`（验签，时序安全比较；工单回复使用 `api_secret_ticket`）
 **代付反查**：`decidePayoutPrecheck`（商户自己的接口里比对账号、商户单号和下单 `sign`，响应正文精确为 `approve` 或 `reject`）
 
 各方法的请求/响应字段见 [`INTERFACES.md`](./INTERFACES.md)。方法名按各语言习惯（Java/JS/PHP 驼峰、Python 蛇形 `pay_create`、Go 导出驼峰），语义一一对应。
+
+## 工单接入（OpenAPI 1.5.0）
+
+在商户后台「安全中心 → OpenAPI 接入 → 工单密钥」选择正式或沙箱环境。先确保该环境已有可用的 OpenAPI 凭据，再初始化并安全保存仅显示一次的 `api_secret_ticket`。工单客户端只需服务地址、商户号、该环境的共享 `api_key` 和工单密钥。只接入支付的商户无需配置工单密钥。
+
+建单、查询和回复回调都只用工单密钥，包括代付订单的工单。重置工单密钥后，立即更新调用端和回调接收端。重置支付凭据后，工单密钥不变，但要同步更新工单客户端的 `api_key`。
+
+OpenAPI 1.5.0 的工单接口需要 SDK 2.4.0 或更高版本。SDK 2.3.1 及更早版本使用旧签名，无法对接新版工单接口。
 
 ## 环境
 
@@ -130,7 +138,7 @@ console.log(data.order_no, data.pay_url);
 订单满足回调条件后（代收仅 `success`，代付/退款为终态 `success`/`failed`，工单有新回复时），服务会向你的 `notify_url` 发送 JSON 回调（`User-Agent: openapi-merchant-notify`），体内含 `event_id`、`notify_timestamp` 与 `sign`。处理要点（示例见各语言 `examples/callback_verify.*`）：
 
 1. 读原始 body → 解析 JSON。
-2. 验签：代收/退款/工单回复回调用 `api_secret_pay`（退款须先判断 `refund_no` 分流），代付回调用 `api_secret_payout`；**时序安全比较**；按"除 `sign` 外所有字段参与"通用计算（不硬编码字段表）。
+2. 验签：代收和退款回调用 `api_secret_pay`（退款须先判断 `refund_no` 分流），代付回调用 `api_secret_payout`，工单回复用 `api_secret_ticket`。使用**时序安全比较**，按"除 `sign` 外所有字段参与"通用计算（不硬编码字段表）。
 3. 按业务单号（工单按 `reply_id`，可辅以 `event_id`）**幂等**处理（同一事件可能被回调多次）；代收入账以 `actual_amount` / `net_amount` 为准。
 4. 应答：HTTP 200 + 纯文本 `success`。未返回约定的成功应答时，同一任务默认按 `1m/2m/5m/10m/30m/1h/2h/4h/8h` 退避重试，含首次在内共最多 10 次（总窗口约 15 小时 48 分钟）。
 
@@ -142,7 +150,7 @@ console.log(data.order_no, data.pay_url);
 
 HMAC-SHA256 → 十六进制小写。算法与逐语言落地坑（嵌套 JSON 序列化必须对齐 JS：不转义 `/`、非 ASCII、`<>&`、`U+2028`/`U+2029`；顶层布尔归一 `true/false`；空对象 `{}` ≠ 空数组 `[]`）见 [`SIGNING.md`](./SIGNING.md)。
 
-跨语言一致性由 [`test-vectors.json`](./test-vectors.json)（13 条标准答案向量）保证：五套 SDK 的单测都对每条向量断言 `base` 与 `sign` 逐字节相等。重算向量：`node _tooling/generate-vectors.mjs`（会用三处权威实现交叉校验后才写出）。
+五套 SDK 的单测逐字节校验 [`test-vectors.json`](./test-vectors.json) 中 16 条向量的 `base` 和 `sign`，包括工单创建、查询及回复回调。运行 `node _tooling/generate-vectors.mjs` 可重算向量。
 
 ## 一次性跑全部测试
 

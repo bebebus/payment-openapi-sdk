@@ -8,7 +8,7 @@
 - 所有请求 POST application/json，请求体 JSON，设超时。
 - 每请求自动注入通用字段 merchant_no/api_key/timestamp/nonce。
 - 值为 None 的字段不放入请求体、也不参与签名。
-- pay 类接口用 api_secret_pay；payout 类接口用 api_secret_payout（各方法自动选对）。
+- pay 类接口用 api_secret_pay；payout 类接口用 api_secret_payout；工单用 api_secret_ticket。
 - 解析统一信封 {code, message, data}：code != 0 抛 ApiError；HTTP/网络错误抛 TransportError。
 - ``call_raw`` 暴露原始信封（code/message/data 全量），供调用方自行判断。
 """
@@ -19,6 +19,7 @@ import json
 import secrets
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from contextlib import suppress
@@ -29,6 +30,9 @@ from .config import Config, Environment
 from .exceptions import ApiError, TransportError
 
 __all__ = ["Client", "SignedData"]
+
+_TICKET_CREATE = "/merchant/issue-ticket/create"
+_TICKET_QUERY = "/merchant/issue-ticket/query"
 
 
 class SignedData(dict):
@@ -65,9 +69,9 @@ try:
     try:
         _SDK_VERSION = _pkg_version("bebebus-merchant-openapi-sdk")
     except PackageNotFoundError:
-        _SDK_VERSION = "2.3.1"
+        _SDK_VERSION = "2.4.0"
 except ImportError:  # pragma: no cover —— Python <3.8 无 importlib.metadata
-    _SDK_VERSION = "2.3.1"
+    _SDK_VERSION = "2.4.0"
 
 _JSON_HEADERS = {
     "Content-Type": "application/json",
@@ -113,12 +117,13 @@ class Client:
         cls,
         merchant_no: str,
         api_key: str,
-        api_secret_pay: str,
-        api_secret_payout: str,
+        api_secret_pay: str = "",
+        api_secret_payout: str = "",
         environment: Environment = Environment.PRODUCTION,
         base_url: Optional[str] = None,
         timeout: float = 30.0,
         lang: Optional[str] = None,
+        api_secret_ticket: str = "",
     ) -> "Client":
         return cls(
             Config(
@@ -126,6 +131,7 @@ class Client:
                 api_key=api_key,
                 api_secret_pay=api_secret_pay,
                 api_secret_payout=api_secret_payout,
+                api_secret_ticket=api_secret_ticket,
                 environment=environment,
                 base_url=base_url,
                 timeout=timeout,
@@ -368,7 +374,7 @@ class Client:
         )
 
     # =====================================================================
-    # 工单（密钥：api_secret_pay）
+    # 工单（密钥：api_secret_ticket）
     # =====================================================================
 
     def issue_ticket_create(
@@ -381,8 +387,8 @@ class Client:
         out_ticket_no: Optional[str] = None,
     ) -> Dict[str, Any]:
         """POST /merchant/issue-ticket/create — 创建工单。out_ticket_no 为可选幂等号；notify_url 为空则不推送回复。"""
-        return self._call_pay(
-            "/merchant/issue-ticket/create",
+        return self._call_ticket(
+            _TICKET_CREATE,
             {
                 "order_no": order_no,
                 "out_ticket_no": out_ticket_no,
@@ -399,8 +405,8 @@ class Client:
         order_no: Optional[str] = None,
     ) -> Dict[str, Any]:
         """POST /merchant/issue-ticket/query — 查询工单。ticket_no 与 order_no 至少填一个。"""
-        return self._call_pay(
-            "/merchant/issue-ticket/query",
+        return self._call_ticket(
+            _TICKET_QUERY,
             {"ticket_no": ticket_no, "order_no": order_no},
         )
 
@@ -417,8 +423,8 @@ class Client:
         return signer.verify_callback(payload, self._config.require_secret_payout())
 
     def verify_issue_ticket_callback(self, payload: Mapping[str, Any]) -> bool:
-        """工单回复回调验签（api_secret_pay，时序安全比较）。"""
-        return signer.verify_callback(payload, self._config.require_secret_pay())
+        """工单回复回调验签（api_secret_ticket，时序安全比较）。"""
+        return signer.verify_callback(payload, self._config.require_secret_ticket())
 
     # =====================================================================
     # 内部：请求构建 / 发送 / 解析
@@ -432,14 +438,19 @@ class Client:
         # [L14] 调用代付类端点时才校验 payout 密钥，缺失即 fail-closed。
         return self._call(path, body, self._config.require_secret_payout())
 
+    def _call_ticket(self, path: str, body: Mapping[str, Any]) -> Dict[str, Any]:
+        return self._call(path, body, self._config.require_secret_ticket())
+
     def call_raw(
         self, path: str, body: Mapping[str, Any], secret: str
     ) -> Dict[str, Any]:
         """发起请求并返回**原始统一信封**（不因 code != 0 抛 ApiError）。
 
         仍会对 HTTP / 网络 / JSON 解析失败抛 TransportError。
-        供调用方需要自行处理 code 时使用。
+        工单路径始终使用配置中的工单密钥，防止通用入口误用支付密钥。
         """
+        if urllib.parse.urlsplit(path).path in (_TICKET_CREATE, _TICKET_QUERY):
+            secret = self._config.require_secret_ticket()
         envelope, _request_sign = self._request(path, body, secret)
         return envelope
 

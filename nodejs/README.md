@@ -64,6 +64,22 @@ console.log(data.pay_url, raw.code);
 
 每个方法返回 `{ data, raw }`：`data` 是统一信封里的 `data` 字段，`raw` 是完整 `{code,message,data}`（保留拿原始响应的途径）。
 
+## 仅接入工单
+
+接入 OpenAPI 1.5.0 时，在商户后台「安全中心 → OpenAPI 接入 → 工单密钥」分环境初始化 `api_secret_ticket`。沿用该环境的商户号和 API Key。工单创建、查询和回复验签只需要工单密钥，关联代付订单时也一样。工单密钥缺失或为空白时，工单方法和验签会抛出 `TypeError`。
+
+```js
+const tickets = new Client(
+  new Config({
+    merchantNo: process.env.MERCHANT_NO,
+    apiKey: process.env.API_KEY,
+    apiSecretTicket: process.env.API_SECRET_TICKET,
+    baseUrl: process.env.API_BASE_URL,
+  }),
+);
+const { data: ticket } = await tickets.issueTicketQuery({ ticket_no: 'WO202501010001' });
+```
+
 ## 双环境 + 自定义基址
 
 ```js
@@ -99,15 +115,15 @@ new Config({ /* ... */ baseUrl: 'https://api.<service_domain>/api/open/v1' });
 | `payoutProofQuery(params)`   | `/merchant/payout/proof/query`   | payout               |
 | `payoutReceiptQuery(params)` | `/merchant/payout/receipt/query` | payout               |
 | `payoutTestComplete(params)` | `/merchant/payout/test/complete` | payout（仅测试密钥） |
-| `issueTicketCreate(params)`  | `/merchant/issue-ticket/create`  | pay                  |
-| `issueTicketQuery(params)`   | `/merchant/issue-ticket/query`   | pay                  |
+| `issueTicketCreate(params)`  | `/merchant/issue-ticket/create`  | ticket               |
+| `issueTicketQuery(params)`   | `/merchant/issue-ticket/query`   | ticket               |
 
 请求构建说明：
 
 - 自动注入 `merchant_no`、`api_key`、`timestamp`（Unix 秒）与唯一 `nonce`（`crypto.randomUUID`）。
 - 值为 `null` / `undefined` 的字段**不放入请求体也不参与签名**。
 - `payoutReceiptQuery` 的 `inline` 会被转成**整数 `1`/`0`** 发送（避免布尔签名歧义）。
-- 客户端各方法自动选对密钥（pay 与工单类用 `apiSecretPay`，payout 类用 `apiSecretPayout`）。
+- 客户端各方法自动选对密钥（代收用 `apiSecretPay`，代付用 `apiSecretPayout`，工单用 `apiSecretTicket`）。
 
 ## 错误处理
 
@@ -129,11 +145,11 @@ try {
 
 ## 回调验签（时序安全）
 
-`verifyCallback` / `client.verifyPayCallback` / `client.verifyPayoutCallback` / `client.verifyIssueTicketCallback` 按「除 `sign` 外所有字段参与」通用计算（不硬编码字段表），并用 `crypto.timingSafeEqual` 做时序安全比较。工单回复回调与代收共用 `api_secret_pay`。
+`verifyCallback` / `client.verifyPayCallback` / `client.verifyPayoutCallback` / `client.verifyIssueTicketCallback` 按「除 `sign` 外所有字段参与」通用计算（不硬编码字段表），并用 `crypto.timingSafeEqual` 做时序安全比较。工单回复使用 `api_secret_ticket`，按 `reply_id` 去重。
 
 代收/退款回调用 `apiSecretPay`，代付回调用 `apiSecretPayout`。验签失败时**不要回成功应答**；同一订单可能再次收到回调。成功处理后回 **HTTP 200 + 纯文本 `success`**，处理务必**幂等**。
 
-完整示例（代收 + 代付各演示一次、含幂等与篡改反例）见 [`examples/callback_verify.js`](./examples/callback_verify.js)：
+完整示例（含代收、代付和工单回复，以及幂等与篡改反例）见 [`examples/callback_verify.js`](./examples/callback_verify.js)：
 
 ```bash
 node examples/callback_verify.js
@@ -154,10 +170,10 @@ const text = decidePayoutPrecheck(body, saved);
 ```bash
 node examples/pay_create.js       # 代收下单 + 查单
 node examples/payout_create.js    # 代付下单 + 查单 + 查可用银行
-node examples/callback_verify.js  # 回调验签 + 幂等处理 + 应答（代收 + 代付）
+node examples/callback_verify.js  # 回调验签 + 幂等处理 + 应答（代收、代付和工单回复）
 ```
 
-凭证可用环境变量传入：`PP_MERCHANT_NO` / `PP_API_KEY` / `PP_API_SECRET_PAY` / `PP_API_SECRET_PAYOUT` / `PP_BASE_URL`。
+凭证可用环境变量传入：`PP_MERCHANT_NO` / `PP_API_KEY` / `PP_API_SECRET_PAY` / `PP_API_SECRET_PAYOUT` / `PP_API_SECRET_TICKET` / `PP_BASE_URL`。
 
 ## 跑测试
 

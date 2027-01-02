@@ -51,6 +51,7 @@ function normalizeLang(lang) {
 //  - merchantNo / apiKey：鉴权
 //  - apiSecretPay：pay 类接口与代收/退款回调密钥
 //  - apiSecretPayout：payout 类接口与代付回调密钥
+//  - apiSecretTicket：工单请求和回复回调的独立密钥
 //  - environment：Environment.PRODUCTION | Environment.SANDBOX（默认 PRODUCTION）
 //  - baseUrl：显式覆盖基址（优先级高于 environment）；PRODUCTION 无内置 URL，必须显式传入
 //  - timeout：单请求超时（毫秒，默认 30000）
@@ -61,6 +62,7 @@ export class Config {
     apiKey,
     apiSecretPay,
     apiSecretPayout,
+    apiSecretTicket,
     environment = Environment.PRODUCTION,
     baseUrl,
     timeout = 30000,
@@ -73,6 +75,7 @@ export class Config {
     this.apiKey = apiKey;
     this.apiSecretPay = apiSecretPay ?? null;
     this.apiSecretPayout = apiSecretPayout ?? null;
+    this.apiSecretTicket = apiSecretTicket ?? null;
 
     // baseUrl 显式覆盖优先；否则取环境预设（PRODUCTION 无内置 URL）。
     // 若最终基址为空（选了 PRODUCTION 又没传 baseUrl）→ 抛清晰错误。

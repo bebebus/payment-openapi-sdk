@@ -4,9 +4,9 @@
 declare(strict_types=1);
 
 /**
- * 示例：回调验签 + 幂等处理 + 正确应答（代收回调与代付回调各演示一次）。
+ * 示例：回调验签 + 幂等处理 + 正确应答（代收、代付和工单回复）。
  *
- * 这是「验签 + 处理代码片段」，不是常驻 HTTP 服务。把 handlePayCallback / handlePayoutCallback
+ * 这是「验签 + 处理代码片段」，不是常驻 HTTP 服务。把 handlePayCallback / handlePayoutCallback / handleIssueTicketCallback
  * 的内容搬进你的 Web 框架路由处理器即可（拿原始 body → 验签 → 按 status 幂等处理 → 回 200 + "success"）。
  *
  * 直接运行（演示用，含自造的合法回调样例）：php examples/callback_verify.php
@@ -24,6 +24,7 @@ $config = new Config(
     apiKey: getenv('PP_API_KEY') ?: 'ak_demo_key',
     apiSecretPay: getenv('PP_API_SECRET_PAY') ?: 'sk_test_pay_secret',
     apiSecretPayout: getenv('PP_API_SECRET_PAYOUT') ?: 'sk_test_payout_secret',
+    apiSecretTicket: getenv('PP_API_SECRET_TICKET') ?: 'sk_test_ticket_secret',
     // 回调验签不发请求，基址仅占位；正式地址请向服务商获取后传入 baseUrl。
     environment: Environment::SANDBOX,
 );
@@ -117,7 +118,21 @@ function handlePayoutCallback(string $rawBody, Config $config): array
     return ['status' => 200, 'body' => 'success'];
 }
 
-/* ---------------- 演示：用自造的合法回调样例跑一遍两个处理器 ---------------- */
+/** @return array{status:int, body:string} */
+function handleIssueTicketCallback(string $rawBody, Config $config): array
+{
+    $payload = json_decode($rawBody, true);
+    if (!is_array($payload) || empty($payload['reply_id'])) {
+        return ['status' => 400, 'body' => 'invalid reply'];
+    }
+    if (!Signer::verifyCallback($payload, $config->requireSecretTicket())) {
+        return ['status' => 401, 'body' => 'invalid sign'];
+    }
+    // 在此按 reply_id 幂等保存每条回复，提交成功后再应答。工单不改变支付状态。
+    return ['status' => 200, 'body' => 'success'];
+}
+
+/* ---------------- 使用本地生成的回调演示三种处理器 ---------------- */
 
 // 代收回调样例（用 pay 密钥签名）
 $payBody = [
@@ -159,6 +174,16 @@ $payoutRawBody = json_encode($payoutBody, JSON_UNESCAPED_SLASHES | JSON_UNESCAPE
 
 $resp2 = handlePayoutCallback($payoutRawBody, $config);
 echo "代付回调应答: HTTP {$resp2['status']} body={$resp2['body']}\n";
+
+// 工单涉及代付订单时仍用独立工单密钥。
+$ticketBody = [
+    'event_id' => 'evt_ticket_reply_3', 'notify_timestamp' => 1736079000,
+    'merchant_no' => 'M00000001', 'ticket_no' => 'WO202501010001', 'reply_id' => 3,
+    'order_no' => 'W202501010001', 'order_type' => 'payout', 'status' => 'replied', 'content' => '已核实到账',
+];
+$ticketBody['sign'] = Signer::sign($ticketBody, $config->requireSecretTicket());
+$reply = handleIssueTicketCallback(json_encode($ticketBody, JSON_THROW_ON_ERROR), $config);
+echo "工单回复应答: HTTP {$reply['status']} body={$reply['body']}\n";
 
 // 反例：篡改后验签失败
 $payBody['amount'] = 99999; // sign 不变 → 验签应失败

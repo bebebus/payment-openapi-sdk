@@ -54,6 +54,22 @@ except TransportError as e:  # HTTP / network / timeout
     print(e, e.status_code)
 ```
 
+## Ticket-only client
+
+For OpenAPI 1.5.0, initialize `api_secret_ticket` separately for production and sandbox in the merchant portal. Use the same merchant number and API Key as payments in that environment. Ticket creation, queries and reply verification need only the ticket secret, even for payout orders. `Config` and `Client.for_environment` append `api_secret_ticket` after the existing parameters, preserving positional calls. For ticket paths, `call_raw` always uses the configured ticket secret and ignores the explicit `secret` argument. A missing ticket secret raises `ValueError`.
+
+```python
+import os
+
+tickets = Client.for_environment(
+    merchant_no=os.environ["MERCHANT_NO"],
+    api_key=os.environ["API_KEY"],
+    api_secret_ticket=os.environ["API_SECRET_TICKET"],
+    base_url=os.environ["API_BASE_URL"],
+)
+data = tickets.issue_ticket_query(ticket_no="WO202501010001")
+```
+
 ## Dual environments and custom base URL
 
 | Environment | Base URL |
@@ -96,7 +112,7 @@ Payout (secret `api_secret_payout`, selected automatically):
 | `payout_receipt_query(..., inline=)` | `/merchant/payout/receipt/query` |
 | `payout_test_complete(result=, ...)` | `/merchant/payout/test/complete` (test secret only) |
 
-Ticket (secret `api_secret_pay`, selected automatically — also used for payout orders):
+Ticket (secret `api_secret_ticket`, selected automatically — also used for payout orders):
 
 | Method | Endpoint |
 |------|------|
@@ -124,7 +140,7 @@ ok   = verify_callback(callback, secret)  # timing-safe (hmac.compare_digest), f
 
 ## Callback signature verification + processing
 
-See [`examples/callback_verify.py`](examples/callback_verify.py): parse the raw body → `client.verify_pay_callback` / `client.verify_payout_callback` / `client.verify_issue_ticket_callback` (or top-level `verify_callback`, timing-safe) → process idempotently by `status` (success/failed) → acknowledge with **HTTP 200 + plain text `success`**. Collection, refund, and ticket-reply callbacks use `api_secret_pay`, and payout callbacks use `api_secret_payout`; the example demonstrates collection and payout. On signature verification failure, do not return success; the same order may be sent again. The processing must be idempotent (the same order may be called back multiple times).
+See [the callback example](examples/callback_verify.py). Use `client.verify_pay_callback` for collections and refunds, `client.verify_payout_callback` for payouts, and `client.verify_issue_ticket_callback` for ticket replies. Deduplicate replies by `reply_id`. Acknowledge with **HTTP 200 and plain text `success`** only after successful verification and processing.
 
 ## Payout precheck
 

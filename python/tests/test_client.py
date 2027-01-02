@@ -33,6 +33,7 @@ def _make_client(timeout: float = 5.0) -> Client:
         api_key="ak_demo_key",
         api_secret_pay="sk_pay_secret",
         api_secret_payout="sk_payout_secret",
+        api_secret_ticket="sk_ticket_secret",
         environment=Environment.SANDBOX,
         timeout=timeout,
     )
@@ -250,7 +251,7 @@ class TestKeySelectionAndShaping(unittest.TestCase):
         body = self.capture.calls[-1]["body"]
         self.assertIsNone(body["inline"])
 
-    def test_issue_ticket_create_and_query_use_pay_secret(self):
+    def test_issue_ticket_create_and_query_use_ticket_secret(self):
         client = _make_client()
         client.issue_ticket_create(
             order_no="P1",
@@ -262,7 +263,7 @@ class TestKeySelectionAndShaping(unittest.TestCase):
         )
         create_call = self.capture.calls[-1]
         self.assertEqual(create_call["path"], "/merchant/issue-ticket/create")
-        self.assertEqual(create_call["secret"], "sk_pay_secret")
+        self.assertEqual(create_call["secret"], "sk_ticket_secret")
         self.assertEqual(create_call["body"]["order_no"], "P1")
         self.assertEqual(create_call["body"]["out_ticket_no"], "TKT_IDEM_001")
         self.assertEqual(create_call["body"]["notify_url"], "https://m.example.com/ticket-cb")
@@ -270,8 +271,42 @@ class TestKeySelectionAndShaping(unittest.TestCase):
         client.issue_ticket_query(ticket_no="TK1")
         query_call = self.capture.calls[-1]
         self.assertEqual(query_call["path"], "/merchant/issue-ticket/query")
-        self.assertEqual(query_call["secret"], "sk_pay_secret")
+        self.assertEqual(query_call["secret"], "sk_ticket_secret")
         self.assertEqual(query_call["body"]["ticket_no"], "TK1")
+
+    def test_ticket_only_and_raw_calls(self):
+        client = Client.for_environment(
+            "M1", "shared", base_url="https://api.example.com", api_secret_ticket="ticket"
+        )
+        client.issue_ticket_create(order_no="W1")
+        client.issue_ticket_query(ticket_no="WO1")
+        for op in ("create", "query"):
+            client.call_raw("/merchant/issue-ticket/" + op, {}, "pay")
+        self.assertEqual([call["secret"] for call in self.capture.calls], ["ticket"] * 4)
+        reply = {"reply_id": 1, "ticket_no": "WO1"}
+        reply["sign"] = signer.sign(reply, "ticket")
+        self.assertTrue(client.verify_issue_ticket_callback(reply))
+        with self.assertRaisesRegex(ValueError, "api_secret_pay"):
+            client.balance_query(currency="PHP")
+        with self.assertRaisesRegex(ValueError, "api_secret_payout"):
+            client.payout_query(payout_no="W1")
+        self.assertEqual(len(self.capture.calls), 4)
+
+    def test_ticket_missing_fails_before_http(self):
+        # 老调用方的八个位置参数仍分别对应支付密钥、环境、基址、超时和语言。
+        args = ("M1", "shared", "pay", "payout", Environment.SANDBOX, None, 5, "en-US")
+        for client in (Client.for_environment(*args), Client(Config(*args, "   "))):
+            self.assertEqual(client.config.lang, "en-US")
+            self.assertEqual(client.config.timeout, 5)
+            with self.assertRaisesRegex(ValueError, "api_secret_ticket"):
+                client.issue_ticket_create(order_no="P1")
+            with self.assertRaisesRegex(ValueError, "api_secret_ticket"):
+                client.issue_ticket_query(ticket_no="WO1")
+            with self.assertRaisesRegex(ValueError, "api_secret_ticket"):
+                client.call_raw("/merchant/issue-ticket/query", {}, "pay")
+            with self.assertRaisesRegex(ValueError, "api_secret_ticket"):
+                client.verify_issue_ticket_callback({})
+        self.assertEqual(self.capture.calls, [])
 
     def test_pay_methods_query_rejects_removed_v2_kwargs(self):
         client = _make_client()
@@ -300,7 +335,11 @@ class TestKeySelectionAndShaping(unittest.TestCase):
             "status": "replied",
             "content": "已核实",
         }
-        ticket_cb["sign"] = signer.sign(ticket_cb, "sk_pay_secret")
+        ticket_cb["sign"] = signer.sign(ticket_cb, "sk_ticket_secret")
+        self.assertFalse(client.verify_pay_callback(ticket_cb))
+        for wrong in ("sk_pay_secret", "sk_payout_secret"):
+            invalid = {**ticket_cb, "sign": signer.sign(ticket_cb, wrong)}
+            self.assertFalse(client.verify_issue_ticket_callback(invalid))
         self.assertTrue(client.verify_issue_ticket_callback(ticket_cb))
         self.assertFalse(client.verify_issue_ticket_callback({**ticket_cb, "content": "篡改"}))
 

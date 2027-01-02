@@ -6,7 +6,7 @@ declare(strict_types=1);
 namespace Merchant\Openapi;
 
 /**
- * 客户端配置：商户凭证 + 双密钥 + 基址 + 超时。
+ * 客户端配置：商户凭证 + 分业务密钥 + 基址 + 超时。
  *
  * 基址解析优先级：自定义 baseUrl > Environment 预设。两者都给时以 baseUrl 为准。
  * PRODUCTION 无内置 URL，因此选 PRODUCTION 时必须显式传 baseUrl，否则抛错。
@@ -19,12 +19,13 @@ final class Config
     /**
      * @param string      $merchantNo      商户号（非空）
      * @param string      $apiKey          API Key（非空）
-     * @param string      $apiSecretPay    代收类密钥（pay/*、pay-methods、balance、issue-ticket/*、代收/退款/工单回调；仅用代付时可留空）
-     * @param string      $apiSecretPayout 代付类密钥（payout/*、代付回调；仅用代收时可留空）
+     * @param string      $apiSecretPay    代收类密钥（pay/*、pay-methods、balance、代收/退款回调）
+     * @param string      $apiSecretPayout 代付类密钥（payout/*、代付回调）
      * @param Environment $environment     环境预设基址（baseUrl 为 null 时生效）
      * @param string|null $baseUrl         自定义基址，覆盖 environment（用于服务商地址/本地端口）
      * @param int         $timeoutSeconds  HTTP 超时（秒）
      * @param string|null $lang            可选响应语言（通过 X-Lang 请求头传递，如 'en-US'；不传默认服务端中文）
+     * @param string      $apiSecretTicket 工单请求和回复回调专用密钥
      */
     public function __construct(
         public readonly string $merchantNo,
@@ -35,6 +36,7 @@ final class Config
         ?string $baseUrl = null,
         public readonly int $timeoutSeconds = 30,
         ?string $lang = null,
+        public readonly string $apiSecretTicket = '',
     ) {
         if (trim($merchantNo) === '') {
             throw new \InvalidArgumentException('merchantNo 不能为空');
@@ -96,6 +98,16 @@ final class Config
         }
 
         return $this->apiSecretPayout;
+    }
+
+    /** 仅在工单请求和回复回调验签时校验工单密钥。 */
+    public function requireSecretTicket(): string
+    {
+        if (trim($this->apiSecretTicket) === '') {
+            throw new \InvalidArgumentException('缺少工单密钥 apiSecretTicket');
+        }
+
+        return $this->apiSecretTicket;
     }
 
     /**

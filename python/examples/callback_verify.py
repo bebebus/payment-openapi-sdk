@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 
-"""示例：回调验签 + 幂等处理（代收 + 代付各演示一次）。
+"""示例：回调验签 + 幂等处理（代收、代付和工单回复）。
 
 按用户要求，这是**验签 + 处理代码片段**，不是常驻 HTTP 服务。
 它演示：拿到原始 body -> 解析 JSON -> verify_callback（时序安全）->
 按 status 幂等处理（success/failed 分支）-> 正确应答（HTTP 200 + 纯文本 success）。
 
-把 handle_deposit_callback / handle_payout_callback 接进你框架的路由即可
+把 handle_deposit_callback / handle_payout_callback / handle_ticket_callback 接进你框架的路由即可
 （Flask/Django/原生 http.server 等）：传入原始请求体 bytes 与对应密钥，
 返回 (http_status, content_type, body_text)。
 """
@@ -23,9 +23,10 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from openapi_sdk import verify_callback
 
-# 你的两套回调密钥（与下单时用的同源）：
+# 各类回调使用对应请求的签名密钥：
 API_SECRET_PAY = "sk_pay_demo"  # 代收/退款回调
 API_SECRET_PAYOUT = "sk_payout_demo"  # 代付回调
+API_SECRET_TICKET = "sk_ticket_demo"  # 工单回复
 
 # 应答：HTTP 200 + 纯文本 success 即视为成功。
 _ACK_OK: Tuple[int, str, str] = (200, "text/plain; charset=utf-8", "success")
@@ -49,6 +50,11 @@ def _handle(raw_body: bytes, secret: str, kind: str) -> Tuple[int, str, str]:
         return _ACK_REJECT
 
     # 3) 按 status 幂等处理（若代收与退款共用同一 notify_url，先按 refund_no 分流）。
+    if kind == "ticket":
+        if not payload.get("reply_id"):
+            return _ACK_REJECT
+        # 在此按 reply_id 幂等保存每条回复，提交成功后再应答。工单不改变支付状态。
+        return _ACK_OK
     if kind == "deposit" and payload.get("refund_no"):
         print(f"[refund] 退款回调 {payload.get('refund_no')}: status={payload.get('status')}")
         return _ACK_OK
@@ -86,6 +92,11 @@ def handle_deposit_callback(raw_body: bytes) -> Tuple[int, str, str]:
 def handle_payout_callback(raw_body: bytes) -> Tuple[int, str, str]:
     """代付回调：用 api_secret_payout 验签。"""
     return _handle(raw_body, API_SECRET_PAYOUT, "payout")
+
+
+def handle_ticket_callback(raw_body: bytes) -> Tuple[int, str, str]:
+    """工单回复只用工单密钥，即使关联代付订单。"""
+    return _handle(raw_body, API_SECRET_TICKET, "ticket")
 
 
 def _demo() -> None:
@@ -127,6 +138,20 @@ def _demo() -> None:
     }
     payout["sign"] = sign(payout, API_SECRET_PAYOUT)
     print("代付应答:", handle_payout_callback(json.dumps(payout).encode("utf-8")))
+
+    ticket = {
+        "event_id": "evt_ticket_reply_3",
+        "notify_timestamp": 1736079000,
+        "merchant_no": "M00000001",
+        "ticket_no": "WO202501010001",
+        "reply_id": 3,
+        "order_no": "W202501010001",
+        "order_type": "payout",
+        "status": "replied",
+        "content": "已核实到账",
+    }
+    ticket["sign"] = sign(ticket, API_SECRET_TICKET)
+    print("工单回复应答:", handle_ticket_callback(json.dumps(ticket).encode("utf-8")))
 
     # 篡改演示：改一字节后应被拒绝。
     deposit["amount"] = 99999

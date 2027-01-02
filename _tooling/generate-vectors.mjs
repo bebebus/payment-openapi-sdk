@@ -42,6 +42,8 @@ function hmac(base, secret) {
 
 const SECRET = 'sk_test_0123456789abcdef0123456789abcdef'; // 合成密钥，非任何真实凭证
 
+const TICKET_SECRET = 'sk_test_ticket_0123456789abcdef0123456789abcdef';
+
 // 向量集合：覆盖标量 / 排序 / null 跳过 / sign 排除 / 嵌套对象 / 数组 / 布尔与整数 /
 // Unicode 与特殊字符转义（最致命的跨语言坑）/ 深层嵌套 / 空容器 / 真实代收代付载荷。
 const VECTORS = [
@@ -152,6 +154,35 @@ const VECTORS = [
       extra: { text: 'a\u2028b\u2029c' },
     },
   },
+  {
+    name: 'issue_ticket_create',
+    desc: '商户用共享 API Key 与独立工单密钥为代付单创建工单',
+    secret: TICKET_SECRET,
+    payload: {
+      merchant_no: 'M00000001', api_key: 'ak_demo_key', timestamp: 1736073600,
+      nonce: 'demo-create-001', order_no: 'W202501010001', out_ticket_no: 'TKT001',
+      content: '请核实到账情况', notify_url: 'https://merchant.example.com/api/notify/ticket',
+    },
+  },
+  {
+    name: 'issue_ticket_query',
+    desc: '查询工单仅使用工单密钥',
+    secret: TICKET_SECRET,
+    payload: {
+      merchant_no: 'M00000001', api_key: 'ak_demo_key', timestamp: 1736073601,
+      nonce: 'demo-query-001', ticket_no: 'WO202501010001',
+    },
+  },
+  {
+    name: 'issue_ticket_reply',
+    desc: '代付单的工单回复回调仍使用工单密钥',
+    secret: TICKET_SECRET,
+    payload: {
+      event_id: 'evt_ticket_reply_3', notify_timestamp: 1736073900, merchant_no: 'M00000001',
+      ticket_no: 'WO202501010001', reply_id: 3, order_no: 'W202501010001',
+      order_type: 'payout', status: 'replied', content: '已核实到账',
+    },
+  },
 ];
 
 const vectors = VECTORS.map((v) => {
@@ -174,7 +205,7 @@ const doc = {
     boolean: '布尔统一序列化为 true/false（顶层强转也须如此，勿用各语言默认 cast）',
     join: 'key=value 用 & 连接，末尾追加 &secret=<secret>',
     hmac: 'HMAC-SHA256(base, key=secret)，输出十六进制小写',
-    secret: 'pay 类接口/回调用 api_secret_pay；payout 类用 api_secret_payout',
+    secret: 'pay 类接口/回调用 api_secret_pay；payout 类用 api_secret_payout；工单请求与回复回调用 api_secret_ticket',
   },
   vectors,
 };

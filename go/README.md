@@ -10,15 +10,15 @@ HMAC-SHA256 签名、双环境配置、回调时序安全验签。仅用 Go 标�
 
 - module：`github.com/bebebus/SDK/go/v2`（Go 语义化导入版本，2.0.0 起模块路径带 `/v2`）
 - package：`openapi`
-- Go：1.26（`go.mod` 声明，向下兼容 1.21+ 的标准库特性）
+- Go 1.21 或更高版本
 
-## 引入（无需安装依赖）
+## 引入
 
-本 SDK 不依赖任何外部包。两种用法：
+在项目目录中安装 SDK。
 
-1. 直接拷贝本 `go/` 目录到你的工程并按模块路径导入；或
-2. 在自己的 `go.mod` 里 `require github.com/bebebus/SDK/go/v2 v0.0.0` 后用 `replace`
-   指向本地路径（私有未发布时）：
+```bash
+go get github.com/bebebus/SDK/go/v2@v2.4.0
+```
 
 ```go
 import "github.com/bebebus/SDK/go/v2"
@@ -67,6 +67,20 @@ func main() {
 }
 ```
 
+### 仅接入工单
+
+接入 OpenAPI 1.5.0 时，在商户后台「安全中心 → OpenAPI 接入 → 工单密钥」分环境初始化 `api_secret_ticket`。沿用该环境的商户号和 API Key。工单创建、查询和回复验签只需要工单密钥，关联代付订单时也一样。`Config` 新增 `SecretTicket` 字段。已有无字段名的结构体字面量需要改为具名字段，即使仅使用支付也要调整。缺少工单密钥时可用 `errors.Is(err, openapi.ErrSecretRequired)` 判断请求错误，回调验签返回 `false`。示例使用 `os` 包和已有的 `context.Context`。
+
+```go
+tickets := openapi.NewClient(openapi.Config{
+    MerchantNo:   os.Getenv("MERCHANT_NO"),
+    APIKey:       os.Getenv("API_KEY"),
+    SecretTicket: os.Getenv("API_SECRET_TICKET"),
+    BaseURL:      os.Getenv("API_BASE_URL"),
+})
+reply, err := tickets.IssueTicketQuery(ctx, map[string]any{"ticket_no": "WO202501010001"})
+```
+
 ### 15 个端点方法
 
 | 类别 | 方法 | 端点 | 密钥 |
@@ -84,8 +98,8 @@ func main() {
 | 代付 | `PayoutProofQuery` | `/merchant/payout/proof/query` | payout |
 | 代付 | `PayoutReceiptQuery` | `/merchant/payout/receipt/query` | payout |
 | 代付 | `PayoutTestComplete` | `/merchant/payout/test/complete` | payout |
-| 工单 | `IssueTicketCreate` | `/merchant/issue-ticket/create` | pay |
-| 工单 | `IssueTicketQuery` | `/merchant/issue-ticket/query` | pay |
+| 工单 | `IssueTicketCreate` | `/merchant/issue-ticket/create` | ticket |
+| 工单 | `IssueTicketQuery` | `/merchant/issue-ticket/query` | ticket |
 
 每个方法自动注入通用字段（`merchant_no` / `api_key` / `timestamp` / 唯一 `nonce`）与 `sign`，并
 自动选对密钥。**值为 `nil` 的字段不会进入请求体也不参与签名**。`PayoutReceiptQuery` 的 `inline`
@@ -112,7 +126,7 @@ openapi.NewClient(openapi.Config{BaseURL: "https://api.<service_domain>/api/open
 ## 回调验签与应答
 
 回调按「除 `sign` 外所有字段参与签名」通用计算（字段无关，回调字段可能新增或减少），比较使用
-`hmac.Equal` 时序安全。代收/退款回调用 `VerifyPayCallback`，代付回调用 `VerifyPayoutCallback`。工单回复回调用 `VerifyIssueTicketCallback`，密钥与代收相同，为 `api_secret_pay`。
+`hmac.Equal` 时序安全。代收/退款回调用 `VerifyPayCallback`，代付回调用 `VerifyPayoutCallback`。工单回复回调用 `VerifyIssueTicketCallback`，使用 `api_secret_ticket`，按 `reply_id` 去重。
 
 ```go
 raw, _ := io.ReadAll(r.Body)
@@ -138,7 +152,7 @@ w.WriteHeader(http.StatusOK)
 io.WriteString(w, "success") // 正确应答：HTTP 200 + 纯文本 success
 ```
 
-完整可运行示例见 `examples/callback_verify`（代收 + 代付各演示一次）。
+完整可运行示例见 `examples/callback_verify`（覆盖代收、代付和工单回复）。
 
 ## 代付反查
 

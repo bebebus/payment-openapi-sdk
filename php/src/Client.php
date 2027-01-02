@@ -14,7 +14,7 @@ use Merchant\Openapi\Exception\TransportException;
  * 通用约定：
  *  - 每请求自动注入 merchant_no / api_key / timestamp(Unix 秒) / nonce(唯一随机串)。
  *  - 值为 null 的字段不放入请求体也不参与签名（由 Signer 过滤）。
- *  - pay 类接口用 api_secret_pay 签名；payout 类用 api_secret_payout（各方法自动选对）。
+ *  - pay 类接口用 api_secret_pay 签名；payout 类用 api_secret_payout；工单用 api_secret_ticket。
  *  - 解析统一信封 {code,message,data}；code !== 0 抛 ApiException；HTTP/网络错误抛 TransportException。
  *  - 金额参数一律最小单位整数（10000 = 1 元）。
  */
@@ -24,7 +24,7 @@ final class Client
      * [L19] SDK 版本号单一事实源：UA 由此常量派生（不再硬编码）。
      * release.sh 发版时按此常量 sed 同步（与 composer.json 一致）。
      */
-    public const VERSION = '2.3.1';
+    public const VERSION = '2.4.0';
 
     /** @var callable(string,string,int):array{status:int,body:string} 注入的 HTTP 执行器（默认 cURL） */
     private $httpExecutor;
@@ -219,7 +219,7 @@ final class Client
     }
 
     /**
-     * 创建工单 POST /merchant/issue-ticket/create（密钥 api_secret_pay）。
+     * 创建工单 POST /merchant/issue-ticket/create（密钥 api_secret_ticket）。
      * order_no 必填；out_ticket_no（可选幂等号）、content、image_base64、image_mime、notify_url 可选。
      *
      * @param array{order_no:string, out_ticket_no?:string|null, content?:string|null, image_base64?:string|null, image_mime?:string|null, notify_url?:string|null} $params
@@ -227,11 +227,11 @@ final class Client
      */
     public function issueTicketCreate(array $params): array
     {
-        return $this->callPay('/merchant/issue-ticket/create', $params);
+        return $this->callTicket('/merchant/issue-ticket/create', $params);
     }
 
     /**
-     * 查询工单 POST /merchant/issue-ticket/query（密钥 api_secret_pay）。
+     * 查询工单 POST /merchant/issue-ticket/query（密钥 api_secret_ticket）。
      * ticket_no 或 order_no 至少填一个。
      *
      * @param array{ticket_no?:string|null, order_no?:string|null} $params
@@ -239,7 +239,7 @@ final class Client
      */
     public function issueTicketQuery(array $params): array
     {
-        return $this->callPay('/merchant/issue-ticket/query', $params);
+        return $this->callTicket('/merchant/issue-ticket/query', $params);
     }
 
     // ====================== 回调验签（便捷转发到 Signer）======================
@@ -265,13 +265,13 @@ final class Client
     }
 
     /**
-     * 工单回复回调验签（密钥 api_secret_pay，时序安全比较）。
+     * 工单回复回调验签（密钥 api_secret_ticket，时序安全比较）。
      *
      * @param array<string,mixed> $payload 回调 JSON 解析后的键值表（含 sign）
      */
     public function verifyIssueTicketCallback(array $payload): bool
     {
-        return Signer::verifyCallback($payload, $this->config->requireSecretPay());
+        return Signer::verifyCallback($payload, $this->config->requireSecretTicket());
     }
 
     /**
@@ -304,6 +304,15 @@ final class Client
     private function callPay(string $path, array $params): array
     {
         return $this->dispatch($path, $params, $this->config->requireSecretPay());
+    }
+
+    /**
+     * @param array<string,mixed> $params
+     * @return array<string,mixed>
+     */
+    private function callTicket(string $path, array $params): array
+    {
+        return $this->dispatch($path, $params, $this->config->requireSecretTicket());
     }
 
     /**

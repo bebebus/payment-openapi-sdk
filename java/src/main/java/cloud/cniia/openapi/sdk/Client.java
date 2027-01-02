@@ -18,7 +18,7 @@ import java.util.Map;
 /**
  * 商户支付 OpenAPI 客户端，覆盖全部签名业务端点。
  *
- * <p>每个请求自动注入通用字段（merchant_no / api_key / timestamp / nonce），按密钥归属选 pay/payout
+ * <p>每个请求自动注入通用字段（merchant_no / api_key / timestamp / nonce），按业务选 pay/payout/ticket
  * 密钥计算 sign，POST {@code application/json}，解析统一信封；{@code code != 0} 抛 {@link ApiException}，
  * HTTP/网络层错误抛 {@link TransportException}。
  *
@@ -26,14 +26,16 @@ import java.util.Map;
  */
 public final class Client {
 
-    /** 密钥归属：决定用 pay 还是 payout 密钥签名。 */
-    private enum Secret { PAY, PAYOUT }
+    private enum Secret { PAY, PAYOUT, TICKET }
+
+    private static final String TICKET_CREATE = "/merchant/issue-ticket/create";
+    private static final String TICKET_QUERY = "/merchant/issue-ticket/query";
 
     /**
      * [L19] SDK 版本号单一事实源：UA 由此常量派生（不再硬编码）。
      * release.sh 发版时按此常量 sed 同步（与 pom.xml &lt;version&gt; 一致）。
      */
-    public static final String VERSION = "2.3.1";
+    public static final String VERSION = "2.4.0";
 
     private final Config config;
     private final HttpClient http;
@@ -163,17 +165,17 @@ public final class Client {
     }
 
     // ============================================================
-    // 工单（密钥：api_secret_pay）
+    // 工单（密钥：api_secret_ticket）
     // ============================================================
 
     /** 创建工单 POST /merchant/issue-ticket/create。params: order_no 必填，out_ticket_no/content/image_base64/image_mime/notify_url 可选。 */
     public ApiResponse issueTicketCreate(Map<String, Object> params) {
-        return call("/merchant/issue-ticket/create", params, Secret.PAY);
+        return call(TICKET_CREATE, params, Secret.TICKET);
     }
 
     /** 查询工单 POST /merchant/issue-ticket/query。params: ticket_no 或 order_no 至少填一个。 */
     public ApiResponse issueTicketQuery(Map<String, Object> params) {
-        return call("/merchant/issue-ticket/query", params, Secret.PAY);
+        return call(TICKET_QUERY, params, Secret.TICKET);
     }
 
     // ============================================================
@@ -190,9 +192,9 @@ public final class Client {
         return Signer.verifyCallback(payload, config.requireSecretPayout());
     }
 
-    /** 验证工单回复回调（密钥：api_secret_pay）。 */
+    /** 验证工单回复回调（密钥：api_secret_ticket）。 */
     public boolean verifyIssueTicketCallback(Map<String, Object> payload) {
-        return Signer.verifyCallback(payload, config.requireSecretPay());
+        return Signer.verifyCallback(payload, config.requireSecretTicket());
     }
 
     // ============================================================
@@ -213,11 +215,20 @@ public final class Client {
      * HTTP/网络错误仍抛 {@link TransportException}。
      */
     public ApiResponse callRaw(String path, Map<String, Object> params, boolean payout) {
-        return callRaw(path, params, payout ? Secret.PAYOUT : Secret.PAY);
+        // 保留原支付方法参数。工单路径始终使用独立密钥，包括关联代付订单的工单。
+        Secret which = switch (URI.create(path).getPath()) {
+            case TICKET_CREATE, TICKET_QUERY -> Secret.TICKET;
+            default -> payout ? Secret.PAYOUT : Secret.PAY;
+        };
+        return callRaw(path, params, which);
     }
 
     private ApiResponse callRaw(String path, Map<String, Object> params, Secret which) {
-        String secret = which == Secret.PAY ? config.requireSecretPay() : config.requireSecretPayout();
+        String secret = switch (which) {
+            case PAY -> config.requireSecretPay();
+            case PAYOUT -> config.requireSecretPayout();
+            case TICKET -> config.requireSecretTicket();
+        };
 
         String base = config.baseUrl();
 
