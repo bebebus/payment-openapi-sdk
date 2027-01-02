@@ -90,6 +90,20 @@ try {
 }
 ```
 
+## Ticket-only client
+
+For OpenAPI 1.5.0, initialize `api_secret_ticket` separately for production and sandbox in the merchant portal. Use the same merchant number and API Key as payments in that environment. Ticket creation, queries and reply verification need only the ticket secret, even for payout orders. `Config` appends `apiSecretTicket` after the existing parameters, preserving positional calls. A missing or blank ticket secret raises `InvalidArgumentException`.
+
+```php
+$tickets = new Client(new Config(
+    merchantNo: getenv('MERCHANT_NO'),
+    apiKey: getenv('API_KEY'),
+    apiSecretTicket: getenv('API_SECRET_TICKET'),
+    baseUrl: getenv('API_BASE_URL'),
+));
+$data = $tickets->issueTicketQuery(['ticket_no' => 'WO202501010001']);
+```
+
 ## Dual Environments (sandbox/production) and Custom Base URL
 
 ```php
@@ -121,14 +135,14 @@ new Config(..., baseUrl: 'https://api.<service_domain>/api/open/v1');
 | `payoutProofQuery($params)` | `/merchant/payout/proof/query` | payout |
 | `payoutReceiptQuery($params)` | `/merchant/payout/receipt/query` | payout |
 | `payoutTestComplete($params)` | `/merchant/payout/test/complete` (test secret only) | payout |
-| `issueTicketCreate($params)` | `/merchant/issue-ticket/create` | pay |
-| `issueTicketQuery($params)` | `/merchant/issue-ticket/query` | pay |
+| `issueTicketCreate($params)` | `/merchant/issue-ticket/create` | ticket |
+| `issueTicketQuery($params)` | `/merchant/issue-ticket/query` | ticket |
 
 Conventions:
 
 - Each request automatically injects `merchant_no` / `api_key` / `timestamp` (Unix seconds) / `nonce` (unique per request).
 - Fields whose value is `null` are **neither put into the request body nor included in signing**.
-- pay-type calls automatically sign with `api_secret_pay`, payout-type calls automatically sign with `api_secret_payout` — no manual selection needed.
+- The client selects `api_secret_pay`, `api_secret_payout` or `api_secret_ticket` by endpoint.
 - The `inline` field of `payoutReceiptQuery` is sent as an **integer 1/0** (to avoid boolean signing ambiguity): `true` → `1`, `false`/omitted → `0`.
 - Amounts are always integers in the smallest unit (`10000` = 1.00) and must be passed as `int`.
 - On success the `data` (associative array) is returned; use `$client->lastRawResponse()` to get the most recent full envelope `{code,message,data}`.
@@ -138,7 +152,7 @@ Conventions:
 ```php
 use Merchant\Openapi\Signer;
 
-// Compute the signature (pay uses api_secret_pay, payout uses api_secret_payout)
+// Compute the signature (pay uses api_secret_pay, payout uses api_secret_payout, tickets use api_secret_ticket)
 $sign = Signer::sign($payload, $secret);
 
 // Get the base string alone (handy for byte-for-byte assertions / troubleshooting)
@@ -155,7 +169,7 @@ $ok = Signer::verifyCallbackRaw($rawBody, $secret);
 // Convenience methods (secret taken from Config)
 $client->verifyPayCallback($payload);    // collection/refund callback, uses api_secret_pay
 $client->verifyPayoutCallback($payload); // payout callback, uses api_secret_payout
-$client->verifyIssueTicketCallback($payload); // ticket-reply callback, uses api_secret_pay
+$client->verifyIssueTicketCallback($payload); // ticket replies use api_secret_ticket, deduplicate by reply_id
 ```
 
 Callback handling pattern (see `examples/callback_verify.php`): take the raw body → prefer `verifyCallbackRaw($rawBody, $secret)`
@@ -183,7 +197,7 @@ $text = PayoutPrecheck::decide($body, $saved);
 
 - `examples/pay_create.php` — collection order creation + query
 - `examples/payout_create.php` — query banks + payout order creation + query
-- `examples/callback_verify.php` — collection callback + payout callback verification and idempotent handling (ships with sample data; run directly with `php examples/callback_verify.php`)
+- `examples/callback_verify.php` — verification and idempotent handling for collection, payout and ticket replies (ships with sample data; run directly with `php examples/callback_verify.php`)
 
 ## Running the Tests
 

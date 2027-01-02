@@ -90,6 +90,20 @@ try {
 }
 ```
 
+## 仅接入工单
+
+接入 OpenAPI 1.5.0 时，在商户后台「安全中心 → OpenAPI 接入 → 工单密钥」分环境初始化 `api_secret_ticket`。沿用该环境的商户号和 API Key。工单创建、查询和回复验签只需要工单密钥，关联代付订单时也一样。`apiSecretTicket` 追加在 `Config` 构造参数末尾，原位置参数顺序不变。工单密钥缺失或为空白时抛出 `InvalidArgumentException`。
+
+```php
+$tickets = new Client(new Config(
+    merchantNo: getenv('MERCHANT_NO'),
+    apiKey: getenv('API_KEY'),
+    apiSecretTicket: getenv('API_SECRET_TICKET'),
+    baseUrl: getenv('API_BASE_URL'),
+));
+$data = $tickets->issueTicketQuery(['ticket_no' => 'WO202501010001']);
+```
+
 ## 双环境与自定义基址
 
 ```php
@@ -121,14 +135,14 @@ new Config(..., baseUrl: 'https://api.<service_domain>/api/open/v1');
 | `payoutProofQuery($params)` | `/merchant/payout/proof/query` | payout |
 | `payoutReceiptQuery($params)` | `/merchant/payout/receipt/query` | payout |
 | `payoutTestComplete($params)` | `/merchant/payout/test/complete`（仅测试密钥） | payout |
-| `issueTicketCreate($params)` | `/merchant/issue-ticket/create` | pay |
-| `issueTicketQuery($params)` | `/merchant/issue-ticket/query` | pay |
+| `issueTicketCreate($params)` | `/merchant/issue-ticket/create` | ticket |
+| `issueTicketQuery($params)` | `/merchant/issue-ticket/query` | ticket |
 
 约定：
 
 - 每请求自动注入 `merchant_no` / `api_key` / `timestamp`(Unix 秒) / `nonce`(每请求唯一)。
 - 值为 `null` 的字段**不放入请求体也不参与签名**。
-- pay 类自动用 `api_secret_pay`、payout 类自动用 `api_secret_payout` 签名，无需手动选。
+- 客户端自动按业务选用 `api_secret_pay`、`api_secret_payout` 或 `api_secret_ticket`。
 - `payoutReceiptQuery` 的 `inline` 以**整数 1/0** 发送（避免布尔签名歧义）：`true`→`1`，`false`/省略→`0`。
 - 金额一律最小单位整数（`10000` = 1 元），用 `int` 类型传。
 - 成功返回 `data`（关联数组）；可用 `$client->lastRawResponse()` 取最近一次完整信封 `{code,message,data}`。
@@ -138,7 +152,7 @@ new Config(..., baseUrl: 'https://api.<service_domain>/api/open/v1');
 ```php
 use Merchant\Openapi\Signer;
 
-// 计算签名（pay 用 api_secret_pay，payout 用 api_secret_payout）
+// 计算签名（pay 用 api_secret_pay，payout 用 api_secret_payout，工单用 api_secret_ticket）
 $sign = Signer::sign($payload, $secret);
 
 // 单独取 base 串（便于逐字节断言/排查）
@@ -154,7 +168,7 @@ $ok = Signer::verifyCallbackRaw($rawBody, $secret);
 // 便捷方法（密钥取自 Config）
 $client->verifyPayCallback($payload);    // 代收/退款回调，用 api_secret_pay
 $client->verifyPayoutCallback($payload); // 代付回调，用 api_secret_payout
-$client->verifyIssueTicketCallback($payload); // 工单回复回调，用 api_secret_pay
+$client->verifyIssueTicketCallback($payload); // 工单回复回调，用 api_secret_ticket，按 reply_id 去重
 ```
 
 回调处理范式（见 `examples/callback_verify.php`）：拿原始 body → 优先用 `verifyCallbackRaw($rawBody, $secret)`
@@ -182,7 +196,7 @@ $text = PayoutPrecheck::decide($body, $saved);
 
 - `examples/pay_create.php` — 代收下单 + 查单
 - `examples/payout_create.php` — 查银行 + 代付下单 + 查单
-- `examples/callback_verify.php` — 代收回调 + 代付回调验签与幂等处理（自带样例，可直接 `php examples/callback_verify.php` 跑通）
+- `examples/callback_verify.php` — 代收、代付和工单回复验签与幂等处理（自带样例，可直接 `php examples/callback_verify.php` 跑通）
 
 ## 跑测试
 

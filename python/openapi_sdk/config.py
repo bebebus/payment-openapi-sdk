@@ -3,7 +3,7 @@
 """环境与客户端配置。
 
 - ``Environment``：预设环境枚举（PRODUCTION / SANDBOX）。
-- ``Config``：商户号 + API Key + 双密钥 + 基址 + 超时。
+- ``Config``：商户号 + API Key + 分业务密钥 + 基址 + 超时。
 
 正式环境（PRODUCTION）没有内置基址：请向服务商获取正式地址
 （``https://api.<domain>/api/open/v1``），并显式传入 ``base_url``。
@@ -56,8 +56,9 @@ def _normalize_lang(lang: Optional[str]) -> Optional[str]:
 class Config:
     """客户端配置。
 
-    密钥分两套：``api_secret_pay`` 用于 pay 类接口与代收/退款回调；
-    ``api_secret_payout`` 用于 payout 类接口与代付回调。客户端各方法自动选对密钥。
+    ``api_secret_pay`` 用于 pay 类接口与代收/退款回调；
+    ``api_secret_payout`` 用于 payout 类接口与代付回调；
+    ``api_secret_ticket`` 用于工单请求与回复回调。
 
     基址优先级：显式 ``base_url`` > ``environment`` 预设。``base_url`` 末尾斜杠会被去除。
     若最终基址为空（如选了 PRODUCTION 又未传 ``base_url``）则抛 ``ValueError``。
@@ -74,19 +75,21 @@ class Config:
         base_url: Optional[str] = None,
         timeout: float = 30.0,
         lang: Optional[str] = None,
+        api_secret_ticket: str = "",
     ) -> None:
         if not merchant_no:
             raise ValueError("merchant_no 不能为空")
         if not api_key:
             raise ValueError("api_key 不能为空")
-        # [L14] 按需校验（对齐 java/go 的 requireSecret* 模式）：构造期允许只配
-        # 一套密钥（只跑代收或只跑代付）；缺哪套密钥要到调用对应业务方法时才
-        # fail-closed（见 require_secret_pay / require_secret_payout）。绝不空密钥签名。
+        # 支持仅配置一种业务密钥，调用对应接口或验签回调时才校验。
         self.merchant_no = merchant_no
         self.api_key = api_key
         self.api_secret_pay = api_secret_pay if isinstance(api_secret_pay, str) else ""
         self.api_secret_payout = (
             api_secret_payout if isinstance(api_secret_payout, str) else ""
+        )
+        self.api_secret_ticket = (
+            api_secret_ticket if isinstance(api_secret_ticket, str) else ""
         )
         self.environment = environment
         resolved = base_url if base_url else environment.base_url
@@ -129,3 +132,12 @@ class Config:
         ):
             raise ValueError("未配置 api_secret_payout，无法调用 payout 类接口或验签代付回调")
         return self.api_secret_payout
+
+    def require_secret_ticket(self) -> str:
+        """取工单请求和回复回调的专用密钥。"""
+        if (
+            not isinstance(self.api_secret_ticket, str)
+            or self.api_secret_ticket.strip() == ""
+        ):
+            raise ValueError("未配置 api_secret_ticket，无法调用工单接口或验签工单回调")
+        return self.api_secret_ticket

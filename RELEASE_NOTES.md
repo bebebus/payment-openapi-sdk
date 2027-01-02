@@ -2,6 +2,12 @@
 
 This file summarizes user-visible changes for each SDK release. It is maintained alongside the GitHub Releases page and is not a raw Git history export.
 
+## Unreleased — dedicated ticket secret for OpenAPI 1.5.0
+
+- This is a pre-integration exception to v1 compatibility for tickets. The base path stays `/api/open/v1`. Ticket creation, queries and reply callbacks require `api_secret_ticket`, including tickets about payouts. Collection signatures are no longer accepted for tickets.
+- Use the existing merchant number and API Key with a ticket secret initialized separately for each environment. Payment integrations need no additional secret. Go callers using unkeyed `Config` literals must switch to named fields.
+- The five SDKs now verify 16 shared signing vectors, including ticket creation, query and reply. The SDK package version is unchanged. Published SDK 2.3.1 lacks the new ticket secret option.
+
 ## v2.3.1 (2026-11-27) — signing parity fix, OpenAPI review contract alignment & runnable examples
 
 - **PHP SDK signing & wire-encoding fix (`U+2028` / `U+2029`)**:

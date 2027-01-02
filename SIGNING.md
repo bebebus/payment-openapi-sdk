@@ -23,7 +23,7 @@
    k1=v1&k2=v2&...&kN=vN&secret=<secret>
    ```
 5. **计算 sign**：`HMAC_SHA256(base, key=secret)`，输出**十六进制小写**字符串。
-6. **密钥选择**：pay 类接口、`issue-ticket/*` 工单接口及代收/退款/工单回调用 `api_secret_pay`；payout 类接口与代付回调用 `api_secret_payout`。
+6. 按业务选择密钥。代收类接口与代收、退款回调用 `api_secret_pay`。代付类接口与代付回调用 `api_secret_payout`。工单创建、查询和回复回调只用 `api_secret_ticket`，与关联订单类型无关。
    （HMAC 的 key 与 base 末尾的 `&secret=` 用的是**同一个** secret。）
 
 把算出的 `sign` 放回请求体一起发送。
@@ -96,7 +96,7 @@ sign：
 
 1. 解析回调 JSON 为键值表。
 2. **取出该表里除 `sign` 外的所有顶层字段**（不要硬编码字段清单——回调字段可能新增或减少；只要“除 sign 外全参与”即可保持兼容）。
-3. 用本文算法算出期望 `sign`（代收/退款/工单回复回调用 `api_secret_pay`，代付回调用 `api_secret_payout`）。
+3. 用本文算法算出期望 `sign`（代收和退款用 `api_secret_pay`，代付用 `api_secret_payout`，工单回复用 `api_secret_ticket`）。
 4. 预检回调中的 `sign` 必须为 64 位小写十六进制字符（`/^[0-9a-f]{64}$/`，五套 SDK 统一口径，非法格式直接判失败且不抛异常），再与期望值做**时序安全比较**（`crypto.timingSafeEqual` / `hmac.compare_digest` / `MessageDigest.isEqual` / `hmac.Equal` / `hash_equals`）。
 5. 验签失败 → 拒绝处理，不要回成功应答；同一订单可能再次收到回调。
 

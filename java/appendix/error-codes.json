@@ -51,8 +51,8 @@
       "retryable": "no",
       "meaning_zh": "签名错误",
       "meaning_en": "Invalid signature",
-      "note_zh": "核对密钥与签名算法（pay 用 api_secret_pay、payout 用 api_secret_payout）",
-      "note_en": "Check the secret and signing algorithm (pay uses api_secret_pay, payout uses api_secret_payout)"
+      "note_zh": "核对密钥与签名算法（pay 用 api_secret_pay、payout 用 api_secret_payout、工单用 api_secret_ticket）",
+      "note_en": "Check the secret and signing algorithm (pay uses api_secret_pay, payout uses api_secret_payout, tickets use api_secret_ticket)"
     },
     {
       "code": "100105",

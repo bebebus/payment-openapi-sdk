@@ -10,6 +10,7 @@
 #       api_key=CONFIG["api_key"],
 #       api_secret_pay=CONFIG["api_secret_pay"],
 #       api_secret_payout=CONFIG["api_secret_payout"],
+#       api_secret_ticket=CONFIG["api_secret_ticket"],
 #       base_url=CONFIG["base_url"],
 #       timeout=CONFIG["timeout"],
 #   ))
@@ -19,6 +20,7 @@ CONFIG = {
     "api_key": "<YOUR_API_KEY>",
     "api_secret_pay": "<YOUR_API_SECRET_PAY>",
     "api_secret_payout": "<YOUR_API_SECRET_PAYOUT>",
+    "api_secret_ticket": "<YOUR_API_SECRET_TICKET>",
     "base_url": "https://api.<service_domain>/api/open/v1",
     "timeout": 30.0,
 }

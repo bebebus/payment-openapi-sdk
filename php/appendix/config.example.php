@@ -16,6 +16,7 @@ declare(strict_types=1);
  *       apiKey: $cfg['api_key'],
  *       apiSecretPay: $cfg['api_secret_pay'],
  *       apiSecretPayout: $cfg['api_secret_payout'],
+ *       apiSecretTicket: $cfg['api_secret_ticket'],
  *       baseUrl: $cfg['base_url'],
  *       timeoutSeconds: $cfg['timeout_seconds'],
  *   ));
@@ -25,6 +26,7 @@ return [
     'api_key' => '<YOUR_API_KEY>',
     'api_secret_pay' => '<YOUR_API_SECRET_PAY>',
     'api_secret_payout' => '<YOUR_API_SECRET_PAYOUT>',
+    'api_secret_ticket' => '<YOUR_API_SECRET_TICKET>',
     // 正式地址请向服务商获取。
     'base_url' => 'https://api.<service_domain>/api/open/v1',
     'timeout_seconds' => 30,

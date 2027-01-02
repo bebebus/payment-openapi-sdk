@@ -62,6 +62,20 @@ ApiResponse resp = client.payCreate(params);       // 自动注入 timestamp/non
 System.out.println(resp.dataAsMap().get("order_no"));
 ```
 
+### 仅接入工单
+
+接入 OpenAPI 1.5.0 时，在商户后台「安全中心 → OpenAPI 接入 → 工单密钥」分环境初始化 `api_secret_ticket`。沿用该环境的商户号和 API Key。工单创建、查询和回复验签只需要工单密钥，关联代付订单时也一样。`callRaw` 对两个工单路径都使用 `apiSecretTicket`，不受 `isPayout` 参数影响。缺少工单密钥时抛出 `IllegalStateException`。
+
+```java
+Client tickets = new Client(Config.builder()
+        .merchantNo(System.getenv("MERCHANT_NO"))
+        .apiKey(System.getenv("API_KEY"))
+        .apiSecretTicket(System.getenv("API_SECRET_TICKET"))
+        .baseUrl(System.getenv("API_BASE_URL"))
+        .build());
+ApiResponse reply = tickets.issueTicketQuery(Map.of("ticket_no", "WO202501010001"));
+```
+
 ### 全部 15 个端点（客户端方法）
 
 | 业务 | 方法 | 端点 | 密钥 |
@@ -79,8 +93,8 @@ System.out.println(resp.dataAsMap().get("order_no"));
 | 代付凭证 | `payoutProofQuery` | `/merchant/payout/proof/query` | payout |
 | 代付收据 | `payoutReceiptQuery` | `/merchant/payout/receipt/query` | payout |
 | 代付测试完成 | `payoutTestComplete` | `/merchant/payout/test/complete` | payout（仅测试密钥）|
-| 创建工单 | `issueTicketCreate` | `/merchant/issue-ticket/create` | pay |
-| 查询工单 | `issueTicketQuery` | `/merchant/issue-ticket/query` | pay |
+| 创建工单 | `issueTicketCreate` | `/merchant/issue-ticket/create` | ticket |
+| 查询工单 | `issueTicketQuery` | `/merchant/issue-ticket/query` | ticket |
 
 每个方法都接受 `Map<String, Object>` 业务字段：
 
@@ -138,7 +152,7 @@ if ("success".equals(status)) {
 return "success"; // HTTP 200 + 纯文本 success
 ```
 
-代付回调同理，改用 `client.verifyPayoutCallback(payload)`。工单回复回调用 `client.verifyIssueTicketCallback(payload)`，密钥与代收相同，为 `api_secret_pay`。验签器**只依赖"除 sign 外所有字段参与"通用规则**，不硬编码字段表，回调字段新增或减少也兼容。完整可运行示例见 [`examples/CallbackVerifyExample.java`](./examples/CallbackVerifyExample.java)（代收 + 代付各演示一次，含篡改反例）。
+代付回调同理，改用 `client.verifyPayoutCallback(payload)`。工单回复回调用 `client.verifyIssueTicketCallback(payload)`，使用 `api_secret_ticket`，按 `reply_id` 去重。验签器**只依赖"除 sign 外所有字段参与"通用规则**，不硬编码字段表，回调字段新增或减少也兼容。完整可运行示例见 [`examples/CallbackVerifyExample.java`](./examples/CallbackVerifyExample.java)（覆盖代收、代付和工单回复，含篡改反例）。
 
 ## 代付反查
 
@@ -150,7 +164,7 @@ return "success"; // HTTP 200 + 纯文本 success
 |------|------|
 | `PayCreateExample.java` | 代收下单（含 extra 嵌套对象） |
 | `PayoutCreateExample.java` | 代付下单（先查银行编码再下单） |
-| `CallbackVerifyExample.java` | 回调验签 + 幂等处理 + 应答（代收 + 代付，含篡改反例） |
+| `CallbackVerifyExample.java` | 回调验签 + 幂等处理 + 应答（代收、代付和工单回复，含篡改反例） |
 | `QueryExample.java` | 查单 / 余额 / 支付方式 / 国家 / 收据（inline 演示） |
 
 运行任一示例（在 `java/` 目录下）：
@@ -170,7 +184,7 @@ bash run-tests.sh
 `run-tests.sh` 用 `javac` 把 `src/main/java` + `tests` 编译到 `out/`，再用 `java` 运行断言 runner `VectorTest`：
 
 - **(a) 签名向量**：读取 `../test-vectors.json`，对每个向量断言 `buildSignBase == base` 且 `sign == sign`。
-- **(b) 回调验签**：代收 + 代付正例验签通过；篡改字段 / 篡改 sign / 缺 sign / 错密钥 均为反例。
+- **(b) 回调验签**：代收、代付和工单回复正例验签通过；篡改字段 / 篡改 sign / 缺 sign / 错密钥 均为反例。
 - 额外断言：JSON 整数解析为 `Long`（非 double）、字符串转义边界、布尔强转 `true/false`、`inline` 归一、环境基址与自定义覆盖、`null` 过滤。
 
 任一断言失败 → runner 非 0 退出 → 脚本非 0 退出（可直接接 CI）。

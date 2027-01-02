@@ -62,6 +62,20 @@ ApiResponse resp = client.payCreate(params);       // automatically injects time
 System.out.println(resp.dataAsMap().get("order_no"));
 ```
 
+### Ticket-only client
+
+For OpenAPI 1.5.0, initialize `api_secret_ticket` separately for production and sandbox in the merchant portal. Use the same merchant number and API Key as payments in that environment. Ticket creation, queries and reply verification need only the ticket secret, even for payout orders. `callRaw` uses `apiSecretTicket` on both ticket paths regardless of the `isPayout` argument. A missing ticket secret raises `IllegalStateException`.
+
+```java
+Client tickets = new Client(Config.builder()
+        .merchantNo(System.getenv("MERCHANT_NO"))
+        .apiKey(System.getenv("API_KEY"))
+        .apiSecretTicket(System.getenv("API_SECRET_TICKET"))
+        .baseUrl(System.getenv("API_BASE_URL"))
+        .build());
+ApiResponse reply = tickets.issueTicketQuery(Map.of("ticket_no", "WO202501010001"));
+```
+
 ### All 15 endpoints (client methods)
 
 | Business | Method | Endpoint | Secret |
@@ -79,8 +93,8 @@ System.out.println(resp.dataAsMap().get("order_no"));
 | Payout proof | `payoutProofQuery` | `/merchant/payout/proof/query` | payout |
 | Payout receipt | `payoutReceiptQuery` | `/merchant/payout/receipt/query` | payout |
 | Complete payout test | `payoutTestComplete` | `/merchant/payout/test/complete` | payout (test secret only) |
-| Create ticket | `issueTicketCreate` | `/merchant/issue-ticket/create` | pay |
-| Query ticket | `issueTicketQuery` | `/merchant/issue-ticket/query` | pay |
+| Create ticket | `issueTicketCreate` | `/merchant/issue-ticket/create` | ticket |
+| Query ticket | `issueTicketQuery` | `/merchant/issue-ticket/query` | ticket |
 
 Each method accepts a `Map<String, Object>` of business fields:
 
@@ -138,7 +152,7 @@ if ("success".equals(status)) {
 return "success"; // HTTP 200 + plain text success
 ```
 
-Payout callbacks work the same way; use `client.verifyPayoutCallback(payload)` instead. Ticket-reply callbacks use `client.verifyIssueTicketCallback(payload)` with `api_secret_pay`, the same secret as collection. The verifier **relies only on the general rule that "all fields except sign participate"**, does not hardcode a field table, and remains compatible when callback fields are added or removed. For a complete runnable example, see [`examples/CallbackVerifyExample.java`](./examples/CallbackVerifyExample.java) (demonstrates collection + payout once each, including a tampering counter-example).
+Payout callbacks work the same way; use `client.verifyPayoutCallback(payload)` instead. Ticket-reply callbacks use `client.verifyIssueTicketCallback(payload)` with `api_secret_ticket`. Deduplicate by `reply_id`. The verifier **relies only on the general rule that "all fields except sign participate"**, does not hardcode a field table, and remains compatible when callback fields are added or removed. For a complete runnable example, see [`examples/CallbackVerifyExample.java`](./examples/CallbackVerifyExample.java) (covers collection, payout and ticket replies, including a tampering counter-example).
 
 ## Payout precheck
 
@@ -150,7 +164,7 @@ During review the platform POSTs JSON to the merchant's own HTTPS URL. Write `Pa
 |------|------|
 | `PayCreateExample.java` | Create collection (with a nested extra object) |
 | `PayoutCreateExample.java` | Create payout (query the bank code first, then place the order) |
-| `CallbackVerifyExample.java` | Callback signature verification + idempotent handling + response (collection + payout, including a tampering counter-example) |
+| `CallbackVerifyExample.java` | Callback signature verification + idempotent handling + response (collection, payout and ticket replies, including a tampering counter-example) |
 | `QueryExample.java` | Query order / balance / payment methods / countries / receipt (inline demo) |
 
 Run any example (from the `java/` directory):
@@ -170,7 +184,7 @@ bash run-tests.sh
 `run-tests.sh` uses `javac` to compile `src/main/java` + `tests` into `out/`, then uses `java` to run the assertion runner `VectorTest`:
 
 - **(a) Signature test vectors**: reads `../test-vectors.json` and, for each vector, asserts `buildSignBase == base` and `sign == sign`.
-- **(b) Callback signature verification**: collection + payout positive cases pass verification; tampered field / tampered sign / missing sign / wrong secret are all counter-examples.
+- **(b) Callback signature verification**: collection, payout and ticket reply positive cases pass verification; tampered field / tampered sign / missing sign / wrong secret are all counter-examples.
 - Additional assertions: JSON integers parse as `Long` (not double), string-escaping edge cases, boolean coercion to `true/false`, `inline` normalization, environment base URL and custom override, and `null` filtering.
 
 If any assertion fails → the runner exits non-zero → the script exits non-zero (can be wired directly into CI).

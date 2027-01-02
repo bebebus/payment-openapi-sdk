@@ -8,7 +8,7 @@
     "boolean": "布尔统一序列化为 true/false（顶层强转也须如此，勿用各语言默认 cast）",
     "join": "key=value 用 & 连接，末尾追加 &secret=<secret>",
     "hmac": "HMAC-SHA256(base, key=secret)，输出十六进制小写",
-    "secret": "pay 类接口/回调用 api_secret_pay；payout 类用 api_secret_payout"
+    "secret": "pay 类接口/回调用 api_secret_pay；payout 类用 api_secret_payout；工单请求与回复回调用 api_secret_ticket"
   },
   "vectors": [
     {
@@ -232,6 +232,55 @@
       },
       "base": "api_key=k&extra={\"text\":\"a b c\"}&subject=line sep top&secret=sk_test_0123456789abcdef0123456789abcdef",
       "sign": "2f6e50e3546d4780d500f899a2176267c0e7d3c9d5cd6e71ccc175c8aa9992d2"
+    },
+    {
+      "name": "issue_ticket_create",
+      "desc": "商户用共享 API Key 与独立工单密钥为代付单创建工单",
+      "secret": "sk_test_ticket_0123456789abcdef0123456789abcdef",
+      "payload": {
+        "merchant_no": "M00000001",
+        "api_key": "ak_demo_key",
+        "timestamp": 1736073600,
+        "nonce": "demo-create-001",
+        "order_no": "W202501010001",
+        "out_ticket_no": "TKT001",
+        "content": "请核实到账情况",
+        "notify_url": "https://merchant.example.com/api/notify/ticket"
+      },
+      "base": "api_key=ak_demo_key&content=请核实到账情况&merchant_no=M00000001&nonce=demo-create-001&notify_url=https://merchant.example.com/api/notify/ticket&order_no=W202501010001&out_ticket_no=TKT001&timestamp=1736073600&secret=sk_test_ticket_0123456789abcdef0123456789abcdef",
+      "sign": "748531076001b7c4363768c06964fbf13d1a1298ff1c009ee0addf893b7223c3"
+    },
+    {
+      "name": "issue_ticket_query",
+      "desc": "查询工单仅使用工单密钥",
+      "secret": "sk_test_ticket_0123456789abcdef0123456789abcdef",
+      "payload": {
+        "merchant_no": "M00000001",
+        "api_key": "ak_demo_key",
+        "timestamp": 1736073601,
+        "nonce": "demo-query-001",
+        "ticket_no": "WO202501010001"
+      },
+      "base": "api_key=ak_demo_key&merchant_no=M00000001&nonce=demo-query-001&ticket_no=WO202501010001&timestamp=1736073601&secret=sk_test_ticket_0123456789abcdef0123456789abcdef",
+      "sign": "a2f3aca493ee27bb8bacef5c77f9169d0d1ce4f999711764f5d1a02bc8e17893"
+    },
+    {
+      "name": "issue_ticket_reply",
+      "desc": "代付单的工单回复回调仍使用工单密钥",
+      "secret": "sk_test_ticket_0123456789abcdef0123456789abcdef",
+      "payload": {
+        "event_id": "evt_ticket_reply_3",
+        "notify_timestamp": 1736073900,
+        "merchant_no": "M00000001",
+        "ticket_no": "WO202501010001",
+        "reply_id": 3,
+        "order_no": "W202501010001",
+        "order_type": "payout",
+        "status": "replied",
+        "content": "已核实到账"
+      },
+      "base": "content=已核实到账&event_id=evt_ticket_reply_3&merchant_no=M00000001&notify_timestamp=1736073900&order_no=W202501010001&order_type=payout&reply_id=3&status=replied&ticket_no=WO202501010001&secret=sk_test_ticket_0123456789abcdef0123456789abcdef",
+      "sign": "50f77aec77e74e0fd1e00e61531e87b5aa3970e7c5dfa9e60cea6d811f45b2cb"
     }
   ]
 }

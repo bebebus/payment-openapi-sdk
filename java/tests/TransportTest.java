@@ -14,6 +14,47 @@ public final class TransportTest {
         if (!ok) throw new AssertionError(message);
     }
 
+    private static void checkTicketIsolation(String baseUrl, AtomicReference<String> captured,
+                                             Map<String, Object> ticketCb) {
+        Client tickets = new Client(Config.builder().baseUrl(baseUrl).merchantNo("M1")
+                .apiKey("shared").apiSecretTicket("ticket-secret").build());
+        check(tickets.verifyIssueTicketCallback(ticketCb), "仅配置工单密钥时可验签");
+        for (String wrong : new String[]{"pay-secret", "payout-secret"}) {
+            var invalid = new java.util.LinkedHashMap<>(ticketCb);
+            invalid.put("sign", Signer.sign(ticketCb, wrong));
+            check(!tickets.verifyIssueTicketCallback(invalid), "拒绝支付密钥签名");
+        }
+        tickets.issueTicketCreate(Map.of("order_no", "W1"));
+        tickets.issueTicketQuery(Map.of("ticket_no", "WO1"));
+        for (String op : new String[]{"create", "query"}) {
+            for (boolean payout : new boolean[]{true, false}) {
+                tickets.callRaw("/merchant/issue-ticket/" + op, Map.of("order_no", "W1"), payout);
+                var request = Json.parseObject(captured.get());
+                check("shared".equals(request.get("api_key")), "工单共用 API Key");
+                check(Signer.verifyCallback(request, "ticket-secret"), "callRaw 工单路径只用工单密钥");
+            }
+        }
+        captured.set(null);
+        for (String missing : new String[]{null, "   "}) {
+            Client payment = new Client(Config.builder().baseUrl(baseUrl).merchantNo("M1").apiKey("key")
+                    .apiSecretPay("pay-secret").apiSecretPayout("payout-secret").apiSecretTicket(missing).build());
+            for (Runnable call : new Runnable[]{
+                    () -> payment.issueTicketCreate(Map.of()),
+                    () -> payment.issueTicketQuery(Map.of()),
+                    () -> payment.callRaw("/merchant/issue-ticket/create", Map.of(), true),
+                    () -> payment.callRaw("/merchant/issue-ticket/query", Map.of(), false),
+                    () -> payment.verifyIssueTicketCallback(ticketCb)}) {
+                try {
+                    call.run();
+                    throw new AssertionError("缺少工单密钥应拒绝调用");
+                } catch (IllegalStateException expected) {
+                    check(expected.getMessage().contains("apiSecretTicket"), "错误提示工单密钥缺失");
+                }
+            }
+        }
+        check(captured.get() == null, "缺工单密钥不应发送请求");
+    }
+
     public static void main(String[] args) throws Exception {
         AtomicReference<String> response = new AtomicReference<>("{\"code\":0,\"data\":{\"order_no\":\"P1\"}}");
         AtomicInteger status = new AtomicInteger(200);
@@ -33,7 +74,7 @@ public final class TransportTest {
         try {
             Config config = Config.builder().baseUrl("http://127.0.0.1:" + server.getAddress().getPort())
                     .merchantNo("M1").apiKey("key").apiSecretPay("pay-secret")
-                    .apiSecretPayout("payout-secret").build();
+                    .apiSecretPayout("payout-secret").apiSecretTicket("ticket-secret").build();
             Client client = new Client(config);
             ApiResponse result = client.payQuery(Map.of("out_order_no", "merchant-order"));
             check(result.isSuccess() && "P1".equals(result.dataAsMap().get("order_no")), "成功响应");
@@ -88,7 +129,8 @@ public final class TransportTest {
                 check(expectedPaths[i].equals(path.get()), "端点路径: " + expectedPaths[i]);
                 @SuppressWarnings("unchecked")
                 Map<String, Object> request = (Map<String, Object>) Json.parse(captured.get());
-                String secret = i < 8 ? "pay-secret" : "payout-secret";
+                String secret = expectedPaths[i].startsWith("/merchant/issue-ticket/") ? "ticket-secret"
+                        : expectedPaths[i].startsWith("/merchant/payout/") ? "payout-secret" : "pay-secret";
                 check(Signer.sign(request, secret).equals(request.get("sign")), "端点签名: " + expectedPaths[i]);
                 if (i == 11) check(Long.valueOf(1).equals(request.get("inline")), "收据 inline 归一化");
             }
@@ -99,9 +141,11 @@ public final class TransportTest {
             ticketCb.put("order_type", "payout");
             ticketCb.put("status", "replied");
             ticketCb.put("content", "已核实");
-            ticketCb.put("sign", Signer.sign(ticketCb, "pay-secret"));
+            ticketCb.put("sign", Signer.sign(ticketCb, "ticket-secret"));
             check(client.verifyIssueTicketCallback(ticketCb), "工单回调验签通过");
             check(!client.verifyPayoutCallback(ticketCb), "工单回调不能用代付密钥验签");
+            check(!client.verifyPayCallback(ticketCb), "工单回调不能用代收密钥验签");
+            checkTicketIsolation(config.baseUrl(), captured, ticketCb);
             response.set("{\"code\":123,\"message\":\"declined\",\"data\":{\"reason\":\"x\"}}");
             try {
                 client.payQuery(Map.of());

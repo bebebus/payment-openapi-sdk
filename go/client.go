@@ -18,11 +18,12 @@ import (
 const Version = "2.3.1"
 
 // secretKind 标记某端点该用哪把密钥。
-type secretKind int
+type secretKind string
 
 const (
-	usePay    secretKind = iota // api_secret_pay
-	usePayout                   // api_secret_payout
+	usePay    secretKind = "SecretPay"
+	usePayout secretKind = "SecretPayout"
+	useTicket secretKind = "SecretTicket"
 )
 
 // Response 是一次调用的完整结果，便于调用方在不抛异常时直接读取。
@@ -153,16 +154,16 @@ func (c *Client) PayoutTestComplete(ctx context.Context, params map[string]any) 
 	return c.call(ctx, "/merchant/payout/test/complete", params, usePayout)
 }
 
-// ===================== 工单（密钥 api_secret_pay） =====================
+// ===================== 工单（密钥 api_secret_ticket） =====================
 
 // IssueTicketCreate 创建工单。params 须含 order_no，可选 out_ticket_no、content、image_base64、image_mime、notify_url。
 func (c *Client) IssueTicketCreate(ctx context.Context, params map[string]any) (*Response, error) {
-	return c.call(ctx, "/merchant/issue-ticket/create", params, usePay)
+	return c.call(ctx, "/merchant/issue-ticket/create", params, useTicket)
 }
 
 // IssueTicketQuery 查询工单。params 须含 ticket_no 或 order_no 至少一个。
 func (c *Client) IssueTicketQuery(ctx context.Context, params map[string]any) (*Response, error) {
-	return c.call(ctx, "/merchant/issue-ticket/query", params, usePay)
+	return c.call(ctx, "/merchant/issue-ticket/query", params, useTicket)
 }
 
 // ===================== 回调验签 =====================
@@ -177,19 +178,25 @@ func (c *Client) VerifyPayoutCallback(payload map[string]any) bool {
 	return VerifyCallback(payload, c.cfg.SecretPayout)
 }
 
-// VerifyIssueTicketCallback 校验工单回复回调（密钥 api_secret_pay，时序安全）。
+// VerifyIssueTicketCallback 校验工单回复回调（密钥 api_secret_ticket，时序安全）。
 func (c *Client) VerifyIssueTicketCallback(payload map[string]any) bool {
-	return VerifyCallback(payload, c.cfg.SecretPay)
+	return VerifyCallback(payload, c.cfg.SecretTicket)
 }
 
 // ===================== 内部：请求构建 / 发送 / 解析 =====================
 
 // secretFor 返回端点对应的密钥。
 func (c *Client) secretFor(kind secretKind) string {
-	if kind == usePayout {
+	switch kind {
+	case usePay:
+		return c.cfg.SecretPay
+	case usePayout:
 		return c.cfg.SecretPayout
+	case useTicket:
+		return c.cfg.SecretTicket
+	default:
+		return ""
 	}
-	return c.cfg.SecretPay
 }
 
 type rawEnvelope struct {
@@ -222,11 +229,7 @@ func (c *Client) call(ctx context.Context, path string, params map[string]any, k
 	}
 	secret := c.secretFor(kind)
 	if isBlankSecret(secret) {
-		field := "SecretPay"
-		if kind == usePayout {
-			field = "SecretPayout"
-		}
-		return nil, fmt.Errorf("%w: %s", ErrSecretRequired, field)
+		return nil, fmt.Errorf("%w: %s", ErrSecretRequired, kind)
 	}
 	body, err := c.buildBodySafe(params, secret)
 	if err != nil {

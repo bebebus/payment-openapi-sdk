@@ -10,10 +10,11 @@ import java.util.Locale;
 /**
  * 客户端配置。包含商户凭证、基址与超时。
  *
- * <p>密钥分两套：{@code apiSecretPay} 用于 pay 类接口与代收/退款回调；
- * {@code apiSecretPayout} 用于 payout 类接口与代付回调。客户端各方法自动选对密钥。
+ * <p>{@code apiSecretPay} 用于 pay 类接口与代收/退款回调；
+ * {@code apiSecretPayout} 用于 payout 类接口与代付回调；
+ * {@code apiSecretTicket} 仅用于工单请求和回复回调。
  *
- * <p>沙箱/测试场景可只配其中一套；缺失的那套在调用对应接口时会抛 {@link IllegalStateException}。
+ * <p>按业务配置所需的密钥，调用对应接口或验签回调时若缺失则抛 {@link IllegalStateException}。
  *
  * <p>用法：
  * <pre>{@code
@@ -34,6 +35,7 @@ public final class Config {
     private final String apiKey;
     private final String apiSecretPay;
     private final String apiSecretPayout;
+    private final String apiSecretTicket;
     private final Duration timeout;
     private final String lang;
 
@@ -63,6 +65,7 @@ public final class Config {
         this.apiKey = b.apiKey;
         this.apiSecretPay = b.apiSecretPay;
         this.apiSecretPayout = b.apiSecretPayout;
+        this.apiSecretTicket = b.apiSecretTicket;
         this.timeout = b.timeout != null ? b.timeout : Duration.ofSeconds(30);
         this.lang = normalizeLang(b.lang);
     }
@@ -139,6 +142,14 @@ public final class Config {
         return apiSecretPayout;
     }
 
+    /** 取工单专用密钥。未配置或纯空白则拒绝工单签名和验签。 */
+    public String requireSecretTicket() {
+        if (!Signer.isUsableSecret(apiSecretTicket)) {
+            throw new IllegalStateException("未配置 apiSecretTicket，无法调用工单接口或验签工单回调");
+        }
+        return apiSecretTicket;
+    }
+
     public static Builder builder() {
         return new Builder();
     }
@@ -151,6 +162,7 @@ public final class Config {
         private String apiKey;
         private String apiSecretPay;
         private String apiSecretPayout;
+        private String apiSecretTicket;
         private Duration timeout;
         private String lang;
 
@@ -185,6 +197,12 @@ public final class Config {
         /** 代付密钥。 */
         public Builder apiSecretPayout(String apiSecretPayout) {
             this.apiSecretPayout = apiSecretPayout;
+            return this;
+        }
+
+        /** 工单请求和回复回调专用密钥。 */
+        public Builder apiSecretTicket(String apiSecretTicket) {
+            this.apiSecretTicket = apiSecretTicket;
             return this;
         }
 

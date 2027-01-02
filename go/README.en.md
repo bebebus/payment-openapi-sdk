@@ -67,6 +67,20 @@ func main() {
 }
 ```
 
+### Ticket-only client
+
+For OpenAPI 1.5.0, initialize `api_secret_ticket` separately for production and sandbox in the merchant portal. Use the same merchant number and API Key as payments in that environment. Ticket creation, queries and reply verification need only the ticket secret, even for payout orders. `Config` adds `SecretTicket`. Convert unkeyed struct literals to named fields, even in payment-only code. If the ticket secret is missing, `errors.Is(err, openapi.ErrSecretRequired)` is true for ticket requests and callback verification returns `false`. The example uses the `os` package and an existing `context.Context`.
+
+```go
+tickets := openapi.NewClient(openapi.Config{
+    MerchantNo:   os.Getenv("MERCHANT_NO"),
+    APIKey:       os.Getenv("API_KEY"),
+    SecretTicket: os.Getenv("API_SECRET_TICKET"),
+    BaseURL:      os.Getenv("API_BASE_URL"),
+})
+reply, err := tickets.IssueTicketQuery(ctx, map[string]any{"ticket_no": "WO202501010001"})
+```
+
 ### The 15 Endpoint Methods
 
 | Category | Method | Endpoint | Secret |
@@ -84,8 +98,8 @@ func main() {
 | payout | `PayoutProofQuery` | `/merchant/payout/proof/query` | payout |
 | payout | `PayoutReceiptQuery` | `/merchant/payout/receipt/query` | payout |
 | payout | `PayoutTestComplete` | `/merchant/payout/test/complete` | payout |
-| ticket | `IssueTicketCreate` | `/merchant/issue-ticket/create` | pay |
-| ticket | `IssueTicketQuery` | `/merchant/issue-ticket/query` | pay |
+| ticket | `IssueTicketCreate` | `/merchant/issue-ticket/create` | ticket |
+| ticket | `IssueTicketQuery` | `/merchant/issue-ticket/query` | ticket |
 
 Each method automatically injects the common fields (`merchant_no` / `api_key` / `timestamp` / a unique `nonce`) and `sign`, and
 automatically picks the correct secret. **Fields whose value is `nil` neither enter the request body nor participate in signing**. The `inline` field of `PayoutReceiptQuery`
@@ -112,7 +126,7 @@ openapi.NewClient(openapi.Config{BaseURL: "https://api.<service_domain>/api/open
 ## Callback Signature Verification and Acknowledgement
 
 Callbacks are computed generically as "every field except `sign` participates in signing" (field-agnostic, so callback fields may be added or removed); the comparison uses
-`hmac.Equal` and is timing-safe. Use `VerifyPayCallback` for collection/refund callbacks, and `VerifyPayoutCallback` for payout callbacks. Ticket-reply callbacks use `VerifyIssueTicketCallback` with `api_secret_pay`, the same secret as collection.
+`hmac.Equal` and is timing-safe. Use `VerifyPayCallback` for collection/refund callbacks, and `VerifyPayoutCallback` for payout callbacks. Ticket-reply callbacks use `VerifyIssueTicketCallback` with `api_secret_ticket`. Deduplicate by `reply_id`.
 
 ```go
 raw, _ := io.ReadAll(r.Body)
@@ -138,7 +152,7 @@ w.WriteHeader(http.StatusOK)
 io.WriteString(w, "success") // correct acknowledgement: HTTP 200 + plain text success
 ```
 
-A complete runnable example is in `examples/callback_verify` (demonstrates collection + payout once each).
+A complete runnable example is in `examples/callback_verify` (covers collection, payout and ticket replies).
 
 ## Payout precheck
 

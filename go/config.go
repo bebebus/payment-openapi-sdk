@@ -67,6 +67,9 @@ type Config struct {
 
 	// Lang 可选响应语言（通过 X-Lang 请求头传递，如 "en-US"；为空时不发送，由服务端默认返回中文）。
 	Lang string
+
+	// SecretTicket 工单密钥 api_secret_ticket：只用于工单请求和回复回调。
+	SecretTicket string
 }
 
 // resolveLang 归一化可选响应语言，拒绝含 CR/LF 的非法值。

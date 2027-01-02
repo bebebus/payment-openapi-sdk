@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
-// 示例：回调验签 + 幂等处理 + 正确应答（代收回调 + 代付回调各演示一次）。
+// 示例：回调验签 + 幂等处理 + 正确应答（代收、代付和工单回复）。
 //
 // 这是「验签 + 处理」代码片段，不是常驻 HTTP 服务。文件包含两部分：
-//   1) handlePayCallback / handlePayoutCallback：纯逻辑（拿原始 body 文本 -> 解析 -> 验签 -> 按 status 幂等处理）
+//   1) handlePayCallback / handlePayoutCallback / handleIssueTicketCallback：纯逻辑（拿原始 body 文本 -> 解析 -> 验签 -> 按 status 幂等处理）
 //   2) 文件末尾用示例密钥构造一条"合法回调"自演示一次，直接 node examples/callback_verify.js 即可看到输出
 //
 // 接入真实 HTTP 框架时，把 handle* 的入参换成请求原始 body，把返回的 { httpStatus, text }
@@ -12,6 +12,7 @@ import { Client, Config, Environment, sign } from '../src/index.js';
 
 const SECRET_PAY = process.env.PP_API_SECRET_PAY || 'sk_test_pay';
 const SECRET_PAYOUT = process.env.PP_API_SECRET_PAYOUT || 'sk_test_payout';
+const SECRET_TICKET = process.env.PP_API_SECRET_TICKET || 'sk_test_ticket';
 
 const client = new Client(
   new Config({
@@ -19,6 +20,7 @@ const client = new Client(
     apiKey: process.env.PP_API_KEY || 'ak_demo_key',
     apiSecretPay: SECRET_PAY,
     apiSecretPayout: SECRET_PAYOUT,
+    apiSecretTicket: SECRET_TICKET,
     environment: Environment.SANDBOX,
   }),
 );
@@ -26,6 +28,7 @@ const client = new Client(
 // 已处理订单集合（实际应落库/Redis 做幂等，这里仅演示）。
 const processedOrders = new Set();
 const processedPayouts = new Set();
+const processedReplies = new Set();
 
 // 标准成功应答：HTTP 200 + 纯文本 success。
 const ACK_SUCCESS = { httpStatus: 200, text: 'success' };
@@ -42,7 +45,6 @@ export function handlePayCallback(rawBody) {
   }
 
   // 时序安全验签（验签器只依赖"除 sign 外全部字段参与"，不硬编码字段表）。
-  // 工单回复回调改用 client.verifyIssueTicketCallback，密钥同样是 api_secret_pay。
   if (!client.verifyPayCallback(payload)) {
     return ACK_REJECT;
   }
@@ -111,6 +113,21 @@ export function handlePayoutCallback(rawBody) {
   return ACK_SUCCESS;
 }
 
+// 代付订单的工单也使用独立的工单密钥。只处理回复，不能据此更新支付状态。
+export function handleIssueTicketCallback(rawBody) {
+  let payload;
+  try {
+    payload = JSON.parse(rawBody);
+  } catch {
+    return ACK_REJECT;
+  }
+  if (!client.verifyIssueTicketCallback(payload) || !payload.reply_id) return ACK_REJECT;
+  if (processedReplies.has(payload.reply_id)) return ACK_SUCCESS;
+  // 实际使用时按 reply_id 幂等保存回复，提交成功后再应答。
+  processedReplies.add(payload.reply_id);
+  return ACK_SUCCESS;
+}
+
 // ---- 自演示：用示例密钥构造合法回调，跑一次看输出 ----
 function demo() {
   // 代收成功回调（密钥 api_secret_pay）
@@ -154,6 +171,20 @@ function demo() {
   };
   payoutBody.sign = sign(payoutBody, SECRET_PAYOUT);
   console.log('代付回调应答 ->', handlePayoutCallback(JSON.stringify(payoutBody)));
+
+  const ticket = {
+    event_id: 'evt_ticket_reply_3',
+    notify_timestamp: 1736079000,
+    merchant_no: 'M00000001',
+    ticket_no: 'WO202501010001',
+    reply_id: 3,
+    order_no: 'W202501010001',
+    order_type: 'payout',
+    status: 'replied',
+    content: '已核实到账',
+  };
+  ticket.sign = sign(ticket, SECRET_TICKET);
+  console.log('工单回复应答 ->', handleIssueTicketCallback(JSON.stringify(ticket)));
 }
 
 // 仅当直接运行本文件时跑 demo（被 import 时不跑）。

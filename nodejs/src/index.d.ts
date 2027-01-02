@@ -21,10 +21,12 @@ export interface ConfigOptions {
   merchantNo: string;
   /** API Key（必填）。 */
   apiKey: string;
-  /** 代收/退款密钥 api_secret_pay：pay 类接口与代收/退款回调用。只跑代付可不传。 */
+  /** 代收/退款密钥 api_secret_pay：pay 类接口与代收/退款回调用。只跑代付或工单可不传。 */
   apiSecretPay?: string | null;
-  /** 代付密钥 api_secret_payout：payout 类接口与代付回调用。只跑代收可不传。 */
+  /** 代付密钥 api_secret_payout：payout 类接口与代付回调用。只跑代收或工单可不传。 */
   apiSecretPayout?: string | null;
+  /** 工单密钥 api_secret_ticket，仅工单请求和回复验签需要。 */
+  apiSecretTicket?: string | null;
   /** 预设环境（默认 PRODUCTION）。 */
   environment?: EnvironmentValue;
   /** 显式基址，优先级高于 environment；PRODUCTION 无内置 URL，必须显式传入。非 localhost 强制 https。 */
@@ -42,6 +44,7 @@ export class Config {
   readonly apiKey: string;
   readonly apiSecretPay: string | null;
   readonly apiSecretPayout: string | null;
+  readonly apiSecretTicket: string | null;
   /** 已去除末尾斜杠的最终基址。 */
   readonly baseUrl: string;
   readonly timeout: number;
@@ -140,7 +143,7 @@ export class Client {
   /** 代付测试单完成 POST /merchant/payout/test/complete（仅测试密钥）。 */
   payoutTestComplete(params: Params): Promise<ApiResult>;
 
-  // ---- 工单（密钥 api_secret_pay）----
+  // ---- 工单（密钥 api_secret_ticket）----
 
   /** 创建工单 POST /merchant/issue-ticket/create。order_no 必填，notify_url 可选。 */
   issueTicketCreate(params: Params): Promise<ApiResult>;
@@ -153,7 +156,7 @@ export class Client {
   verifyPayCallback(payload: CallbackPayload): boolean;
   /** 代付回调验签（api_secret_payout，时序安全比较）。 */
   verifyPayoutCallback(payload: CallbackPayload): boolean;
-  /** 工单回复回调验签（api_secret_pay，时序安全比较）。 */
+  /** 工单回复回调验签（api_secret_ticket，时序安全比较）。 */
   verifyIssueTicketCallback(payload: CallbackPayload): boolean;
 }
 

@@ -37,8 +37,19 @@ function dropNullish(obj) {
   return out;
 }
 
-function isUsableSecret(secret) {
-  return typeof secret === 'string' && secret.trim() !== '';
+// 请求和回调共用同一套选钥规则，缺失时不能回退到其他业务的密钥。
+const secretFields = new Map([
+  ['pay', 'apiSecretPay'],
+  ['payout', 'apiSecretPayout'],
+  ['ticket', 'apiSecretTicket'],
+]);
+
+function requireSecret(config, kind) {
+  const field = secretFields.get(kind);
+  if (!field) throw new TypeError('Client: unknown secret kind');
+  const secret = config[field];
+  if (typeof secret !== 'string' || !secret.trim()) throw new TypeError('Client: missing ' + field);
+  return secret;
 }
 
 function isValidEnvelope(value) {
@@ -71,14 +82,8 @@ export class Client {
   // ---- 通用底层 ----
 
   // 构造请求体：注入通用字段 + timestamp + 唯一 nonce，过滤 null/undefined，再用指定密钥签名。
-  // secret：'pay' | 'payout'，决定用 api_secret_pay 还是 api_secret_payout。
   _buildBody(params, secretKind) {
-    const secret = secretKind === 'payout' ? this.config.apiSecretPayout : this.config.apiSecretPay;
-    if (!isUsableSecret(secret)) {
-      throw new TypeError(
-        `Client: missing ${secretKind === 'payout' ? 'apiSecretPayout' : 'apiSecretPay'} for this endpoint`,
-      );
-    }
+    const secret = requireSecret(this.config, secretKind);
 
     // 通用字段由 SDK 统一注入，且**始终覆盖**调用方同名字段（故放在 ...params 之后）。
     const merged = {
@@ -279,35 +284,32 @@ export class Client {
     return this._post('/merchant/payout/test/complete', params, 'payout');
   }
 
-  // ---- 工单（密钥：api_secret_pay）----
+  // ---- 工单（密钥：api_secret_ticket）----
 
   // 创建工单。params: { order_no, out_ticket_no?, content?, image_base64?, image_mime?, notify_url? }
   issueTicketCreate(params) {
-    return this._post('/merchant/issue-ticket/create', params, 'pay');
+    return this._post('/merchant/issue-ticket/create', params, 'ticket');
   }
 
   // 查询工单。params: { ticket_no? | order_no? }，至少填一个。
   issueTicketQuery(params) {
-    return this._post('/merchant/issue-ticket/query', params, 'pay');
+    return this._post('/merchant/issue-ticket/query', params, 'ticket');
   }
 
   // ---- 回调验签 ----
 
   // 代收/退款回调验签（api_secret_pay）。payload：解析后的回调键值表（含 sign）。
   verifyPayCallback(payload) {
-    if (!isUsableSecret(this.config.apiSecretPay)) throw new TypeError('Client: missing apiSecretPay');
-    return verifyCallbackSig(payload, this.config.apiSecretPay);
+    return verifyCallbackSig(payload, requireSecret(this.config, 'pay'));
   }
 
   // 代付回调验签（api_secret_payout）。
   verifyPayoutCallback(payload) {
-    if (!isUsableSecret(this.config.apiSecretPayout)) throw new TypeError('Client: missing apiSecretPayout');
-    return verifyCallbackSig(payload, this.config.apiSecretPayout);
+    return verifyCallbackSig(payload, requireSecret(this.config, 'payout'));
   }
 
-  // 工单回复回调验签（api_secret_pay）。payload：解析后的回调键值表（含 sign）。
+  // 工单回复回调验签（api_secret_ticket）。payload：解析后的回调键值表（含 sign）。
   verifyIssueTicketCallback(payload) {
-    if (!isUsableSecret(this.config.apiSecretPay)) throw new TypeError('Client: missing apiSecretPay');
-    return verifyCallbackSig(payload, this.config.apiSecretPay);
+    return verifyCallbackSig(payload, requireSecret(this.config, 'ticket'));
   }
 }

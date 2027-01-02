@@ -11,7 +11,7 @@ declare(strict_types=1);
  *
  * 覆盖：
  *  (a) 读取 ../../test-vectors.json，对每个向量断言 buildSignBase == base 且 sign == sign；
- *  (b) 回调验签正例（pay/payout）+ 篡改一字节的反例；
+ *  (b) 回调验签正例（pay/payout/ticket）+ 篡改一字节的反例；
  *  (c) 若干边界单测（null 跳过、布尔归一、inline 1/0、自定义基址、信封解析与异常）。
  */
 
@@ -104,6 +104,7 @@ echo "已加载向量数: $vectorCount\n";
 
 $paySecret = 'sk_test_pay_secret_aaaaaaaaaaaaaaaa';
 $payoutSecret = 'sk_test_payout_secret_bbbbbbbbbbbb';
+$ticketSecret = 'sk_test_ticket_secret_cccccccccccc';
 
 // 代收回调：构造一段无 sign 的载荷，自己算 sign 塞回去，应验签通过
 $payCallback = [
@@ -124,7 +125,7 @@ $payCallback['sign'] = Signer::sign($payCallback, $paySecret);
 checkTrue('callback pay 正例 verifyCallback', Signer::verifyCallback($payCallback, $paySecret));
 
 // 通过 Client 便捷方法验签（密钥取自 Config）
-$cfg = new Config('M00000001', 'ak_demo_key', $paySecret, $payoutSecret, Environment::SANDBOX);
+$cfg = new Config('M00000001', 'ak_demo_key', $paySecret, $payoutSecret, Environment::SANDBOX, apiSecretTicket: $ticketSecret);
 $client = new Client($cfg);
 checkTrue('callback pay 正例 client->verifyPayCallback', $client->verifyPayCallback($payCallback));
 
@@ -226,7 +227,7 @@ $stub = function (string $url, string $json, int $timeout) use (&$captured): arr
 };
 
 $stubClient = new Client(
-    new Config('M00000001', 'ak_demo_key', $paySecret, $payoutSecret, Environment::SANDBOX),
+    new Config('M00000001', 'ak_demo_key', $paySecret, $payoutSecret, Environment::SANDBOX, apiSecretTicket: $ticketSecret),
     $stub
 );
 
@@ -280,8 +281,8 @@ foreach ([
     ['payMethodsQuery', '/merchant/pay-methods/query', $paySecret],
     ['balanceQuery', '/merchant/balance/query', $paySecret],
     ['payTestComplete', '/merchant/pay/test/complete', $paySecret],
-    ['issueTicketCreate', '/merchant/issue-ticket/create', $paySecret],
-    ['issueTicketQuery', '/merchant/issue-ticket/query', $paySecret],
+    ['issueTicketCreate', '/merchant/issue-ticket/create', $ticketSecret],
+    ['issueTicketQuery', '/merchant/issue-ticket/query', $ticketSecret],
     ['payoutQuery', '/merchant/payout/query', $payoutSecret],
     ['payoutBanksQuery', '/merchant/payout/banks/query', $payoutSecret],
     ['payoutProofQuery', '/merchant/payout/proof/query', $payoutSecret],
@@ -295,24 +296,53 @@ foreach ([
     check("$method 签名密钥", Signer::sign($payload, $secret), $signature);
 }
 
-// 工单回复回调验签正反例（使用 api_secret_pay）
+// 工单回复使用独立密钥，包括代付订单工单。
 $ticketCallback = [
+    'event_id' => 'evt_ticket_reply_3',
+    'notify_timestamp' => 1735732800,
     'merchant_no' => 'M00000001',
-    'ticket_no' => 'T202609010001',
-    'order_no' => 'P202609010001',
-    'out_order_no' => '202609010001',
+    'ticket_no' => 'WO202609010001',
+    'reply_id' => 3,
+    'order_no' => 'W202609010001',
+    'order_type' => 'payout',
     'status' => 'replied',
-    'reply_content' => '已核实到账',
-    'replied_at' => '2026-09-01T12:00:00+08:00',
+    'content' => '已核实到账',
 ];
-$ticketCallback['sign'] = Signer::sign($ticketCallback, $paySecret);
-checkTrue('callback issue-ticket 正例 client->verifyIssueTicketCallback', $client->verifyIssueTicketCallback($ticketCallback));
+$ticketCallback['sign'] = Signer::sign($ticketCallback, $ticketSecret);
+checkTrue('工单回复通过验签', $client->verifyIssueTicketCallback($ticketCallback));
+checkFalse('代收回调验签拒绝工单密钥', $client->verifyPayCallback($ticketCallback));
 $ticketTampered = $ticketCallback;
-$ticketTampered['reply_content'] = '已篡改';
-checkFalse('callback issue-ticket 反例（篡改内容）', $client->verifyIssueTicketCallback($ticketTampered));
-$ticketWrongKey = $ticketCallback;
-$ticketWrongKey['sign'] = Signer::sign($ticketCallback, $payoutSecret);
-checkFalse('callback issue-ticket 反例（错用 payout 密钥）', $client->verifyIssueTicketCallback($ticketWrongKey));
+$ticketTampered['content'] = '已篡改';
+checkFalse('工单回复内容被修改', $client->verifyIssueTicketCallback($ticketTampered));
+foreach ([$paySecret, $payoutSecret] as $wrongSecret) {
+    $ticketWrongKey = $ticketCallback;
+    $ticketWrongKey['sign'] = Signer::sign($ticketCallback, $wrongSecret);
+    checkFalse('工单拒绝支付密钥', $client->verifyIssueTicketCallback($ticketWrongKey));
+}
+$ticketOnly = new Client(
+    new Config('M', 'shared', environment: Environment::SANDBOX, apiSecretTicket: $ticketSecret),
+    $stub
+);
+foreach (['issueTicketCreate', 'issueTicketQuery'] as $method) {
+    $ticketOnly->$method(['order_no' => 'W1']);
+    check("$method 使用共享 API Key", 'shared', $captured['body']['api_key']);
+    checkTrue("$method 只配置工单密钥即可签名", Signer::verifyCallback($captured['body'], $ticketSecret));
+}
+checkTrue('只有工单密钥时能验签', $ticketOnly->verifyIssueTicketCallback($ticketCallback));
+foreach (['', '   '] as $missing) {
+    $payment = new Client(
+        new Config('M', 'k', $paySecret, $payoutSecret, Environment::SANDBOX, null, 30, 'en-US', $missing),
+        static function (): never { throw new RuntimeException('缺失工单密钥时不应发 HTTP 请求'); }
+    );
+    foreach (['issueTicketCreate', 'issueTicketQuery', 'verifyIssueTicketCallback'] as $method) {
+        try {
+            $payment->$method($ticketCallback);
+            checkTrue("$method 缺工单密钥应报错", false);
+        } catch (InvalidArgumentException $e) {
+            checkTrue("$method 缺工单密钥", str_contains($e->getMessage(), 'apiSecretTicket'));
+        }
+    }
+}
 
 // nonce 每请求唯一
 $firstNonce = $captured['body']['nonce'];
@@ -732,7 +762,7 @@ foreach (['200002', '210002'] as $removedCode) {
 
 $cfgAppendix = require __DIR__ . '/../appendix/config.example.php';
 checkTrue('[appendix] config.example.php 返回数组', is_array($cfgAppendix));
-foreach (['merchant_no', 'api_key', 'api_secret_pay', 'api_secret_payout', 'base_url', 'timeout_seconds'] as $k) {
+foreach (['merchant_no', 'api_key', 'api_secret_pay', 'api_secret_payout', 'api_secret_ticket', 'base_url', 'timeout_seconds'] as $k) {
     checkTrue("[appendix] config 含 {$k}", array_key_exists($k, $cfgAppendix));
 }
 checkTrue('[appendix] config base_url 为 https', str_starts_with((string) $cfgAppendix['base_url'], 'https://'));

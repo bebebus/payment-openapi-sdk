@@ -6,7 +6,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/bebebus/payment-openapi-sdk/badge)](https://scorecard.dev/viewer/?uri=github.com/bebebus/payment-openapi-sdk)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/13569/badge)](https://www.bestpractices.dev/projects/13569)
 
-Provides five SDKs in **PHP / Python / Java / Go / Node.js** for the merchant payment open API (collection / payout / callback).
+Provides five SDKs in **PHP / Python / Java / Go / Node.js** for the merchant payment open API (collection / payout / ticket / callback).
 
 Design principles: **zero third-party dependencies** (only each language's standard library / official built-ins: HTTP, JSON, HMAC, test framework), **all 15 signed business endpoints** (7 collection + 6 payout + 2 ticket, all on the v1 base; plus non-signed endpoints such as `/version`, receipt download, and landing-page read endpoints), **dual environments (sandbox/production)**, **byte-for-byte identical signing across languages** (the same signature test vectors pass green in all five).
 
@@ -19,10 +19,10 @@ SDK/
 ├── INTERFACES.md        # Field-level request/response for the 15 signed business endpoints, callback fields, error codes
 ├── CONTRIBUTING.md      # Branch, pull request, testing, and release contribution requirements
 ├── RELEASE_NOTES.md     # Human-readable summaries for each user-facing release
-├── test-vectors.json    # Cross-language signing test vectors (13 entries; asserted by all five test suites)
+├── test-vectors.json    # Cross-language signing test vectors (16 entries verified by all five test suites)
 ├── appendix/            # Appendix config and country/currency data index
 ├── _tooling/
-│   └── generate-vectors.mjs   # Vector generator (produced after cross-validation against three authoritative implementations)
+│   └── generate-vectors.mjs   # Vector generator including ticket requests and replies
 ├── nodejs/   # Node.js (ESM)         —— node:https/http + node:crypto + node:test
 ├── python/   # Python 3             —— urllib.request + hmac/hashlib + unittest
 ├── php/      # PHP 8                —— cURL/ext-json + hash_hmac + self-written zero-dependency runner
@@ -49,11 +49,19 @@ npm / PyPI / Packagist / Go are published to their respective package indexes (s
 
 **Collection**: `payCreate` (create order, `pay_method` required), `payQuery` (query order), `payMethodsQuery` (available pay methods), `groupsQuery` (compatibility alias), `countriesQuery` (available countries), `balanceQuery` (balance), `payTestComplete` (complete test order, test key only)
 **Payout**: `payoutCreate` (`pay_method` required, `channel_code` not accepted), `payoutQuery`, `payoutBanksQuery` (available banks), `payoutProofQuery` (proof), `payoutReceiptQuery` (receipt), `payoutTestComplete` (complete test order, test key only)
-**Ticket**: `issueTicketCreate`, `issueTicketQuery` (collection secret; `notify_url` optional)
-**Callback**: `verifyPayCallback` / `verifyPayoutCallback` / `verifyIssueTicketCallback` (callback signature verification, constant-time comparison; ticket replies use `api_secret_pay`, the same secret as collection)
+**Ticket**: `issueTicketCreate`, `issueTicketQuery` (dedicated ticket secret, optional `notify_url`)
+**Callback**: `verifyPayCallback` / `verifyPayoutCallback` / `verifyIssueTicketCallback` (callback signature verification, constant-time comparison; ticket replies use `api_secret_ticket`)
 **Payout precheck**: `decidePayoutPrecheck` (inside the merchant's own endpoint, compare the account, merchant payout number, and create `sign`; the response body is exactly `approve` or `reject`)
 
 The request/response fields for each method are in [`INTERFACES.md`](./INTERFACES.en.md). Method names follow each language's conventions (Java/JS/PHP camelCase, Python snake_case `pay_create`, Go exported camelCase), with a one-to-one semantic correspondence.
+
+## Ticket integration (OpenAPI 1.5.0)
+
+Open **Security Center → OpenAPI Integration → Ticket secret** in the merchant portal. Choose production or sandbox, make sure the environment has active OpenAPI credentials, and initialize `api_secret_ticket`. Store it securely when it appears. It is shown only once. A ticket-only client needs the base URL, merchant number, shared `api_key` for that environment, and ticket secret. Payment-only integrations require no additional secret.
+
+Use the ticket secret for creation, queries and reply callbacks, including tickets about payouts. After rotating the ticket secret, update both the client and the callback receiver immediately. Resetting payment credentials changes the shared `api_key`. Update it in the ticket client and keep the existing ticket secret.
+
+1.5.0 refers to the OpenAPI protocol. Choose an SDK with ticket secret support. Published SDK 2.3.1 uses the old signature and cannot handle tickets under this contract.
 
 ## Environment
 
@@ -117,7 +125,7 @@ See [`appendix/README.md`](./appendix/README.md) for the full index.
 When an order meets the callback trigger condition (collection on `success` only; payout/refund on both `success`/`failed`; ticket on each new reply), the service sends a JSON callback (`User-Agent: openapi-merchant-notify`) to your `notify_url` with `event_id`, `notify_timestamp`, and `sign`. Key handling points (examples in each language's `examples/callback_verify.*`):
 
 1. Read the raw body → parse JSON.
-2. Verify the signature: use `api_secret_pay` for collection/refund/ticket callbacks (check `refund_no` first to separate refunds from collections), and `api_secret_payout` for payout callbacks; use a **constant-time comparison**; compute generically over "all fields except `sign` participate" (do not hard-code the field table).
+2. Verify the signature: use `api_secret_pay` for collection/refund callbacks (check `refund_no` first to separate refunds from collections), `api_secret_payout` for payout callbacks, and `api_secret_ticket` for ticket replies. Use a **constant-time comparison** and compute generically over "all fields except `sign` participate" (do not hard-code the field table).
 3. Process **idempotently** by order number (`reply_id` for ticket replies, with `event_id` for tracing); credit collections by `actual_amount` / `net_amount`.
 4. Respond with HTTP 200 + plain text `success`. If the expected success response is not returned, the delivery retries with backoff `1m/2m/5m/10m/30m/1h/2h/4h/8h`, up to 10 attempts total (~15h 48m coverage window).
 
@@ -129,7 +137,7 @@ All amounts are **64-bit integers (`int64`)** (= actual value × 10000, e.g. `10
 
 HMAC-SHA256 → lowercase hexadecimal. For the algorithm and per-language landing pitfalls (nested JSON serialization must align with JS: do not escape `/`, non-ASCII, `<>&`, or `U+2028`/`U+2029`; normalize top-level booleans to `true/false`; empty object `{}` ≠ empty array `[]`), see [`SIGNING.md`](./SIGNING.en.md).
 
-Cross-language consistency is guaranteed by [`test-vectors.json`](./test-vectors.json) (13 signature test vectors): the unit tests of all five SDKs assert that `base` and `sign` are byte-for-byte equal for every vector. To recompute the vectors: `node _tooling/generate-vectors.mjs` (it cross-validates against three authoritative implementations before writing them out).
+Cross-language consistency is guaranteed by [`test-vectors.json`](./test-vectors.json) (16 signature test vectors): the unit tests of all five SDKs assert that `base` and `sign` are byte-for-byte equal for every vector. To recompute the vectors: `node _tooling/generate-vectors.mjs`.
 
 ## Run All Tests at Once
 

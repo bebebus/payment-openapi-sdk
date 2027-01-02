@@ -20,7 +20,7 @@ Input: the key-value table `payload` made up of business fields (including commo
    k1=v1&k2=v2&...&kN=vN&secret=<secret>
    ```
 5. **Compute sign**: `HMAC_SHA256(base, key=secret)`, output as a **lowercase hexadecimal** string.
-6. **Key selection**: pay-type endpoints, `issue-ticket/*` endpoints, and collection/refund/ticket callbacks use `api_secret_pay`; payout-type endpoints and payout callbacks use `api_secret_payout`.
+6. Use `api_secret_pay` for collection endpoints and collection/refund callbacks. Use `api_secret_payout` for payout endpoints and callbacks. Ticket requests and reply callbacks require `api_secret_ticket` regardless of the order type.
    (The HMAC key and the `&secret=` at the end of base use the **same** secret.)
 
 Put the computed `sign` back into the request body and send it together.
@@ -91,7 +91,7 @@ The service sends a JSON callback to the merchant's `notify_url`, with `sign` an
 
 1. Parse the callback JSON into a key-value table.
 2. **Take all top-level fields in the table except `sign`** (do not hard-code the field list — callback fields may be added or removed in future versions; the rule "all fields except sign participate" remains compatible).
-3. Compute the expected `sign` using the algorithm in this file (use `api_secret_pay` for collection/refund/ticket callbacks, `api_secret_payout` for payout callbacks).
+3. Compute the expected `sign` using the algorithm in this file (use `api_secret_pay` for collection/refund callbacks, `api_secret_payout` for payout callbacks, and `api_secret_ticket` for ticket replies).
 4. Pre-validate that the callback `sign` is strictly 64 lowercase hexadecimal characters (`/^[0-9a-f]{64}$/`, uniform across all five SDKs; invalid formats fail closed as `false` without throwing), then compare with the expected signature using a **constant-time comparison** (`crypto.timingSafeEqual` / `hmac.compare_digest` / `MessageDigest.isEqual` / `hmac.Equal` / `hash_equals`).
 5. On verification failure → reject processing and do not return a success response; the same order may be sent again.
 

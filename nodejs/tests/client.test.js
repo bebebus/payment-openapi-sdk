@@ -12,6 +12,7 @@ import { sign } from '../src/signer.js';
 
 const SECRET_PAY = 'sk_pay_0123456789abcdef0123456789abcdef';
 const SECRET_PAYOUT = 'sk_payout_0123456789abcdef0123456789abc';
+const SECRET_TICKET = 'sk_ticket_example';
 
 // 启动一个一次性桩服务器，回调收到的 (path, body)，并返回指定信封。
 function startStub(handler) {
@@ -41,6 +42,7 @@ function makeClient(baseUrl) {
       apiKey: 'ak_demo_key',
       apiSecretPay: SECRET_PAY,
       apiSecretPayout: SECRET_PAYOUT,
+      apiSecretTicket: SECRET_TICKET,
       baseUrl,
     }),
   );
@@ -373,7 +375,7 @@ test('调用 pay 类端点但未配 apiSecretPay 抛 TypeError', async () => {
   await assert.rejects(() => client.payCreate({ out_order_no: 'x', amount: 1 }), TypeError);
 });
 
-test('issueTicketCreate / issueTicketQuery：命中工单路径、用 pay 密钥、回复回调验签', async () => {
+test('issueTicketCreate / issueTicketQuery：命中工单路径、用独立工单密钥、回复回调验签', async () => {
   const seen = [];
   const { server, baseUrl } = await startStub((url, body) => {
     seen.push({ url, body });
@@ -391,27 +393,63 @@ test('issueTicketCreate / issueTicketQuery：命中工单路径、用 pay 密钥
     });
     assert.equal(seen[0].url, '/api/open/v1/merchant/issue-ticket/create');
     const { sign: createSign, ...createRest } = seen[0].body;
-    assert.equal(createSign, sign(createRest, SECRET_PAY));
+    assert.equal(createSign, sign(createRest, SECRET_TICKET));
     assert.equal(created.data.ticket_no, 'TK1');
 
     const queried = await client.issueTicketQuery({ ticket_no: 'TK1' });
     assert.equal(seen[1].url, '/api/open/v1/merchant/issue-ticket/query');
     const { sign: querySign, ...queryRest } = seen[1].body;
-    assert.equal(querySign, sign(queryRest, SECRET_PAY));
+    assert.equal(querySign, sign(queryRest, SECRET_TICKET));
     assert.equal(queried.data.status, 'replied');
 
     const cb = {
       merchant_no: 'M00000001',
       ticket_no: 'TK1',
-      order_no: 'P1',
+      order_no: 'W1',
       order_type: 'payout',
       status: 'replied',
       content: '渠道已核实',
     };
-    cb.sign = sign(cb, SECRET_PAY);
+    cb.sign = sign(cb, SECRET_TICKET);
     assert.equal(client.verifyIssueTicketCallback(cb), true);
+    assert.equal(client.verifyPayCallback(cb), false);
+    assert.equal(client.verifyIssueTicketCallback({ ...cb, sign: sign(cb, SECRET_PAY) }), false);
     assert.equal(client.verifyIssueTicketCallback({ ...cb, sign: sign(cb, SECRET_PAYOUT) }), false);
     assert.equal(client.verifyIssueTicketCallback({ ...cb, content: '被篡改' }), false);
+  } finally {
+    server.close();
+  }
+});
+
+test('工单客户端只需工单密钥，缺少工单密钥时在本地拒绝', async () => {
+  const seen = [];
+  const { server, baseUrl } = await startStub((_url, body) => {
+    seen.push(body);
+  });
+  try {
+    const common = { merchantNo: 'M1', apiKey: 'shared', baseUrl };
+    const client = new Client(new Config({ ...common, apiSecretTicket: SECRET_TICKET }));
+    const reply = { ticket_no: 'WO1', reply_id: 1 };
+    reply.sign = sign(reply, SECRET_TICKET);
+    await client.issueTicketCreate({ order_no: 'W1' });
+    await client.issueTicketQuery({ ticket_no: 'WO1' });
+    assert.equal(client.verifyIssueTicketCallback(reply), true);
+    assert.equal(seen.length, 2);
+    for (const body of seen) {
+      assert.equal(body.api_key, 'shared');
+      assert.equal(body.sign, sign(body, SECRET_TICKET));
+    }
+    await assert.rejects(client.balanceQuery({}), /apiSecretPay/);
+    await assert.rejects(client.payoutQuery({}), /apiSecretPayout/);
+    for (const apiSecretTicket of [undefined, '', '   ']) {
+      const payment = new Client(
+        new Config({ ...common, apiSecretPay: SECRET_PAY, apiSecretPayout: SECRET_PAYOUT, apiSecretTicket }),
+      );
+      await assert.rejects(payment.issueTicketCreate({ order_no: 'P1' }), /apiSecretTicket/);
+      await assert.rejects(payment.issueTicketQuery({ ticket_no: 'WO1' }), /apiSecretTicket/);
+      assert.throws(() => payment.verifyIssueTicketCallback(reply), /apiSecretTicket/);
+    }
+    assert.equal(seen.length, 2);
   } finally {
     server.close();
   }

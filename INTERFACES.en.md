@@ -30,7 +30,7 @@ Every request body contains the following common fields (at the same level as bu
 - **Per-currency decimal step validation**: `VND`/`IDR`/`KRW`/`JPY`/`MMK` require integer major units (`amount % 10000 === 0`, 0 decimals); `PHP`/`CNY`/`HKD`/`INR`/`BDT`/`THB`/`MYR`/`BRL`/`MXN`/`USD`/`SGD`/`EUR`/`GBP` allow at most 2 decimals (`amount % 100 === 0`); `USDT`/`USDC` and other currencies allow up to 4 decimals. Amounts exceeding the currency step are rejected at ingress with `100001` and are never silently rounded.
 - All timestamp fields (`expire_at`, `paid_at`, `finished_at`, `queried_at`, `created_at`, `replied_at`, etc.) use **UTC ISO 8601 with milliseconds** (`YYYY-MM-DDTHH:mm:ss.sssZ`). Callback `notify_timestamp` is a **Unix epoch seconds integer**.
 
-**Key selection**: `pay/*`, `pay-methods/query`, `countries/query`, `balance/query`, and `issue-ticket/*` use `api_secret_pay` (even when a ticket is for a payout order); `payout/*` uses `api_secret_payout`.
+`pay/*`, `pay-methods/query`, `groups/query`, `countries/query` and `balance/query` use `api_secret_pay`. `payout/*` uses `api_secret_payout`. `issue-ticket/*` uses only `api_secret_ticket`.
 
 **Response language & version headers (optional)**: All endpoints support `X-Lang` (higher priority) or `Accept-Language` to choose the error message language (send `en-US` / `en` for English; defaults to Chinese `zh-CN` when omitted). All five SDKs support an optional `lang` option on `Config` (Node.js `lang`, Python `lang`, PHP `$lang`, Go `Lang`, Java `.lang(...)`), automatically sending `X-Lang` as an HTTP header when non-empty (not added to the JSON body or signature). Every `/api/open/*` response includes an `X-Api-Version` header.
 
@@ -168,7 +168,7 @@ Delivery triggers & retry policy:
 - **Collection callback** (key `api_secret_pay`, sent only on `status=success`) fields: `event_id, notify_timestamp(int64), merchant_no, order_no, out_order_no, amount(int64), actual_amount(int64, guaranteed non-null — primary basis for crediting), fee_amount(int64, guaranteed non-null), net_amount(int64, guaranteed non-null), currency, status("success"), channel_order_no(always null; use order_no or out_order_no for order correlation), paid_at(nullable UTC ISO8601), sign`. If sharing `notify_url` with refund callbacks, check for `refund_no` first to branch.
 - **Payout callback** (key `api_secret_payout`) fields: `event_id, notify_timestamp(int64), merchant_no, payout_no, out_payout_no, amount(int64), currency, status(success|failed), fee_amount(int64, nullable), channel_order_no(always null; use payout_no or out_payout_no for order correlation), finished_at(nullable UTC ISO8601), failed_reason(nullable), sign`.
 - **Refund callback** (key `api_secret_pay`) fields: `event_id, notify_timestamp(int64), merchant_no, order_no(nullable), out_order_no(nullable), refund_no, out_refund_no, amount(int64), currency, status(success|failed), channel_order_no(always null), source_channel_order_no(always null, excluded from signature), finished_at(nullable UTC ISO8601), failed_reason(nullable), sign`.
-- **Ticket reply callback** (key `api_secret_pay`, even for payout orders) fields: `event_id, notify_timestamp(int64), reply_id, merchant_no, ticket_no, order_no, order_type(pay|payout), status, content, sign`. Sent only when `notify_url` was passed to `issue-ticket/create`; each new upstream reply is posted once (deduplicate by `reply_id` or `event_id` to distinguish two distinct replies with identical text from a retry); does not include `out_order_no`, `created_at`, or screenshot bytes.
+- **Ticket reply callback** (key `api_secret_ticket`, even for payout orders) fields: `event_id, notify_timestamp(int64), reply_id, merchant_no, ticket_no, order_no, order_type(pay|payout), status, content, sign`. Sent only when `notify_url` was passed to `issue-ticket/create`; each new upstream reply is posted once (deduplicate by `reply_id` or `event_id` to distinguish two distinct replies with identical text from a retry); does not include `out_order_no`, `created_at`, or screenshot bytes.
 
 > Callback fields may be added or removed in future versions, so the SDK's signature verifier **relies only on the rule "all fields except sign participate"**; business processing branches on `status` and stays idempotent using order numbers, `event_id`, or `reply_id`.
 
@@ -182,7 +182,7 @@ Delivery triggers & retry policy:
 | 100101 | 200 | Request expired (timestamp outside ±300s) |
 | 100102 | 200 | IP not in the allowlist |
 | 100103 | 200 | Replay / duplicate request (nonce or signature fingerprint repeated within 600s) |
-| 100104 | 200 | Signature error |
+| 100104 | 200 | Signature error. Ticket requests also return this code if the ticket secret is uninitialized or unavailable |
 | 100105 | 200 | IP in the blocklist |
 | 100106 | 200 | Too many auth failures (rate limited; same merchant_no + IP fails auth 60 times within 60s) |
 | 100107 | 200 | System under maintenance (HTTP 200 envelope with `Retry-After` header; during `write_only` maintenance local read endpoints stay available except `payout/proof/query`, which queries upstream channels; during `full` maintenance all endpoints except `/version` pause) |
@@ -217,11 +217,13 @@ Delivery triggers & retry policy:
 
 ## 7. Issue Ticket
 
-> Ticket creation, query, and reply callbacks are all signed with the collection secret `api_secret_pay` (even when the referenced order is a payout order — do not use `api_secret_payout`).
->
+OpenAPI 1.5.0 requires `api_secret_ticket` for ticket creation, queries and reply callbacks, regardless of order type. Initialize it separately for production and sandbox under **Security Center → OpenAPI Integration → Ticket secret**. Keep the existing `merchant_no` and `api_key` for each environment. Store the secret securely when shown. Without it the SDK rejects ticket requests locally and cannot verify ticket replies.
+
+Rotating the ticket secret revokes the old secret immediately. Newly prepared callbacks, including retries, use the new secret. Messages already sent keep their original signatures. If you reset payment credentials, update the shared `api_key` in the ticket client. The ticket secret stays the same.
+
 > **Prefix overlap warning**: Issue ticket numbers start with `WO` (test: `TWO`), which overlaps with payout order prefixes `W` (test: `TW`). **Never classify numbers with naive `startsWith("W")` or `startsWith("TW")`**; if checking prefixes, match `TWO`/`WO` before `TW`/`W` and `TP`/`P` (or rely on `order_type` in responses).
 
-### POST `/merchant/issue-ticket/create` — create a ticket (key: pay)
+### POST `/merchant/issue-ticket/create` — create a ticket (ticket secret)
 Request (common fields +):
 
 | Field | Type | Required | Description |
@@ -236,7 +238,7 @@ Request (common fields +):
 Response `data`: `ticket_no, out_ticket_no(nullable), order_no, out_order_no(nullable), order_type(pay|payout)` (does not include ticket status).
 Common errors: `100001` (invalid params/image/notify_url or `out_ticket_no` reused on a different order) / `300301` (order not found) / `300309` (order status does not accept a ticket).
 
-### POST `/merchant/issue-ticket/query` — query a ticket (key: pay)
+### POST `/merchant/issue-ticket/query` — query a ticket (ticket secret)
 Request: `ticket_no` or `order_no` (**provide at least one**; when only `order_no` is given, the latest ticket for that order is returned; if a merchant external number collides across collection and payout, collection is matched first — prefer the platform number or `ticket_no`).
 Response `data`: `ticket_no, out_ticket_no(nullable), order_type(pay|payout), order_no, out_order_no(nullable), status(open|forwarded|replied|forward_failed|closed), content(nullable), has_photo(bool), created_at(nullable UTC ISO8601), replied_at(nullable UTC ISO8601), replies[](at most 100 items, each with reply_id/content/original_content/has_photo/has_attachment/created_at), replies_truncated(bool)`. Screenshot bytes and internal routing failure details are not returned.
 Common errors: `300308` (ticket not found; also returned when both `ticket_no` and `order_no` are given but do not refer to the same ticket).

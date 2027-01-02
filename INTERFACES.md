@@ -30,7 +30,7 @@ SDK 设计：`Environment.SANDBOX` 内置本地预设基址；`Environment.PRODU
 - **按币种小数精度校验**：`VND`/`IDR`/`KRW`/`JPY`/`MMK` 仅允许整数主单位（`amount % 10000 === 0`）；`PHP`/`CNY`/`HKD`/`INR`/`BDT`/`THB`/`MYR`/`BRL`/`MXN`/`USD`/`SGD`/`EUR`/`GBP` 最多 2 位小数（`amount % 100 === 0`）；`USDT`/`USDC` 及其他币种支持最多 4 位小数。超出币种精度步长的金额将被入口直接拒绝（`100001`），绝不静默四舍五入。
 - 所有时间字段（`expire_at`、`paid_at`、`finished_at`、`queried_at`、`created_at`、`replied_at` 等）统一返回 **UTC ISO 8601 毫秒格式**（`YYYY-MM-DDTHH:mm:ss.sssZ`）；回调中的 `notify_timestamp` 为 **Unix 秒级整数**。
 
-**密钥选择**：`pay/*`、`pay-methods/query`、`countries/query`、`balance/query`、`issue-ticket/*` 用 `api_secret_pay`（即使工单对应的是代付单，仍用 `api_secret_pay`）；`payout/*` 用 `api_secret_payout`。
+`pay/*`、`pay-methods/query`、`groups/query`、`countries/query` 和 `balance/query` 使用 `api_secret_pay`。`payout/*` 使用 `api_secret_payout`。`issue-ticket/*` 仅使用 `api_secret_ticket`。
 
 **响应语言与版本头（可选）**：所有接口支持通过请求头 `X-Lang`（优先）或 `Accept-Language` 指定错误消息语言（传 `en-US` / `en` 返回英文，不传默认中文 `zh-CN`）。五套 SDK 均可在 `Config` 中配置可选 `lang`（Node.js `lang`、Python `lang`、PHP `$lang`、Go `Lang`、Java `.lang(...)`），非空时自动附带 `X-Lang` 请求头（不进入请求体，不参与签名）。所有 `/api/open/*` 响应均附带 `X-Api-Version` 版本头。
 
@@ -168,7 +168,7 @@ SDK 设计：`Environment.SANDBOX` 内置本地预设基址；`Environment.PRODU
 - **代收回调**（密钥 `api_secret_pay`，仅 `status=success` 推送）字段：`event_id, notify_timestamp(int64), merchant_no, order_no, out_order_no, amount(int64), actual_amount(int64, 非空，入账主依据), fee_amount(int64, 非空), net_amount(int64, 非空), currency, status("success"), channel_order_no(始终为 null；订单关联请使用 order_no 或 out_order_no), paid_at(可空 UTC ISO8601), sign`。若与退款回调共用同一 `notify_url`，请先判断是否存在 `refund_no` 分流。
 - **代付回调**（密钥 `api_secret_payout`）字段：`event_id, notify_timestamp(int64), merchant_no, payout_no, out_payout_no, amount(int64), currency, status(success|failed), fee_amount(int64, 可空), channel_order_no(始终为 null；订单关联请使用 payout_no 或 out_payout_no), finished_at(可空 UTC ISO8601), failed_reason(可空), sign`。
 - **退款回调**（密钥 `api_secret_pay`）字段：`event_id, notify_timestamp(int64), merchant_no, order_no(可空), out_order_no(可空), refund_no, out_refund_no, amount(int64), currency, status(success|failed), channel_order_no(始终为 null), source_channel_order_no(始终为 null，不参与签名), finished_at(可空 UTC ISO8601), failed_reason(可空), sign`。
-- **工单回复回调**（密钥 `api_secret_pay`，即使对应订单为代付单也用此密钥）字段：`event_id, notify_timestamp(int64), reply_id, merchant_no, ticket_no, order_no, order_type(pay|payout), status, content, sign`。仅在建单传入 `notify_url` 时推送；每条新的上游回复单独推一次（按 `reply_id` 或 `event_id` 幂等去重，可区分两条同内容的新回复与一次重试）；不含 `out_order_no`、`created_at` 或截图字节。
+- **工单回复回调**（密钥 `api_secret_ticket`，即使对应订单为代付单也用此密钥）字段：`event_id, notify_timestamp(int64), reply_id, merchant_no, ticket_no, order_no, order_type(pay|payout), status, content, sign`。仅在建单传入 `notify_url` 时推送；每条新的上游回复单独推一次（按 `reply_id` 或 `event_id` 幂等去重，可区分两条同内容的新回复与一次重试）；不含 `out_order_no`、`created_at` 或截图字节。
 
 > 回调字段可能随版本更新增删，故 SDK 验签器**只依赖"除 sign 外所有字段参与"这一规则**；业务处理按 `status` 分支并结合订单号/`event_id`/`reply_id` 保持幂等。
 
@@ -182,7 +182,7 @@ SDK 设计：`Environment.SANDBOX` 内置本地预设基址；`Environment.PRODU
 | 100101 | 200 | 请求过期（timestamp 超 ±300s） |
 | 100102 | 200 | IP 不在白名单 |
 | 100103 | 200 | 重放 / 重复请求（nonce 或签名指纹 600s 内重复） |
-| 100104 | 200 | 签名错误 |
+| 100104 | 200 | 签名错误。工单密钥未初始化、不可用或签名不匹配均返回此码 |
 | 100105 | 200 | IP 在黑名单 |
 | 100106 | 200 | 鉴权失败次数过多（限流；同 merchant_no + IP 60s 内失败达 60 次） |
 | 100107 | 200 | 系统维护中（HTTP 200 信封，附带 `Retry-After` 响应头；停写维护时本地只读查询仍可用，但 `payout/proof/query` 因回源上游也会暂停；全量维护时除 `/version` 外均暂停） |
@@ -217,11 +217,13 @@ SDK 设计：`Environment.SANDBOX` 内置本地预设基址；`Environment.PRODU
 
 ## 七、工单（Issue Ticket）
 
-> 建单、查单和工单回复回调统一使用代收密钥 `api_secret_pay` 签名（对应订单为代付单时也用 `api_secret_pay`，不用 `api_secret_payout`）。
->
+OpenAPI 1.5.0 的工单创建、工单查询和回复回调仅使用 `api_secret_ticket`，与关联订单的类型无关。正式和沙箱分别初始化，沿用各自的 `merchant_no` 和 `api_key`。在「安全中心 → OpenAPI 接入 → 工单密钥」初始化后，立即保存仅展示一次的密钥。SDK 缺少工单密钥时在本地拒绝工单请求，回调验签也无法通过。
+
+重置工单密钥会立即停用旧密钥，之后组装的回复回调及重试都使用新密钥，已发出的报文仍带原签名。重置支付凭据时工单密钥保持不变，请同步更新工单客户端的共享 `api_key`。
+
 > **单号前缀注意**：工单号前缀为 `WO`（测试环境 `TWO`），与代付单号前缀 `W`（测试环境 `TW`）首段重叠。**切勿仅用 `startsWith("W")` 或 `startsWith("TW")` 区分单号类型**；如需按前缀识别，请先匹配 `TWO`/`WO`，再匹配 `TW`/`W` 与 `TP`/`P`（或优先使用响应中的 `order_type` 字段）。
 
-### POST `/merchant/issue-ticket/create` — 创建工单（密钥：pay）
+### POST `/merchant/issue-ticket/create` — 创建工单（密钥 ticket）
 请求（通用字段 +）：
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -236,7 +238,7 @@ SDK 设计：`Environment.SANDBOX` 内置本地预设基址；`Environment.PRODU
 响应 `data`：`ticket_no, out_ticket_no(可空), order_no, out_order_no(可空), order_type(pay|payout)`（不含工单状态）。
 常见错误：`100001`（参数/截图/回调地址非法或 `out_ticket_no` 复用在不同订单）/ `300301`（订单不存在）/ `300309`（当前订单状态不接受工单）。
 
-### POST `/merchant/issue-ticket/query` — 查询工单（密钥：pay）
+### POST `/merchant/issue-ticket/query` — 查询工单（密钥 ticket）
 请求：`ticket_no` 或 `order_no`（**至少填一个**；只填 `order_no` 时返回该订单最新一张工单；若商户外部单号在代收/代付间重号，系统优先匹配代收单，建议传平台单号或 `ticket_no`）。
 响应 `data`：`ticket_no, out_ticket_no(可空), order_type(pay|payout), order_no, out_order_no(可空), status(open|forwarded|replied|forward_failed|closed), content(可空), has_photo(bool), created_at(可空 UTC ISO8601), replied_at(可空 UTC ISO8601), replies[](最多 100 条，每条含 reply_id/content/original_content/has_photo/has_attachment/created_at), replies_truncated(bool)`。不返回截图字节与内部流转错误详情。
 常见错误：`300308`（工单不存在；同时传 `ticket_no` 与 `order_no` 但不匹配同一工单时亦返回此码）。

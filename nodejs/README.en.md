@@ -64,6 +64,22 @@ console.log(data.pay_url, raw.code);
 
 Each method returns `{ data, raw }`: `data` is the `data` field inside the unified envelope, and `raw` is the full `{code,message,data}` (keeping a way to access the original response).
 
+## Ticket-only client
+
+For OpenAPI 1.5.0, initialize `api_secret_ticket` separately for production and sandbox in the merchant portal. Use the same merchant number and API Key as payments in that environment. Ticket creation, queries and reply verification need only the ticket secret, even for payout orders. A missing or blank ticket secret causes ticket requests and reply verification to fail with `TypeError`.
+
+```js
+const tickets = new Client(
+  new Config({
+    merchantNo: process.env.MERCHANT_NO,
+    apiKey: process.env.API_KEY,
+    apiSecretTicket: process.env.API_SECRET_TICKET,
+    baseUrl: process.env.API_BASE_URL,
+  }),
+);
+const { data: ticket } = await tickets.issueTicketQuery({ ticket_no: 'WO202501010001' });
+```
+
 ## Dual environments + custom base URL
 
 ```js
@@ -99,15 +115,15 @@ new Config({ /* ... */ baseUrl: 'https://api.<service_domain>/api/open/v1' });
 | `payoutProofQuery(params)`   | `/merchant/payout/proof/query`   | payout                    |
 | `payoutReceiptQuery(params)` | `/merchant/payout/receipt/query` | payout                    |
 | `payoutTestComplete(params)` | `/merchant/payout/test/complete` | payout (test secret only) |
-| `issueTicketCreate(params)`  | `/merchant/issue-ticket/create`  | pay                       |
-| `issueTicketQuery(params)`   | `/merchant/issue-ticket/query`   | pay                       |
+| `issueTicketCreate(params)`  | `/merchant/issue-ticket/create`  | ticket                    |
+| `issueTicketQuery(params)`   | `/merchant/issue-ticket/query`   | ticket                    |
 
 Request-building notes:
 
 - Automatically injects `merchant_no`, `api_key`, `timestamp` (Unix seconds), and a unique `nonce` (`crypto.randomUUID`).
 - Fields whose value is `null` / `undefined` are **neither placed in the request body nor included in the signature**.
 - The `inline` field of `payoutReceiptQuery` is converted to the **integer `1`/`0`** before sending (to avoid boolean signing ambiguity).
-- Each client method automatically picks the right secret (pay and ticket endpoints use `apiSecretPay`, payout endpoints use `apiSecretPayout`).
+- Each client method automatically picks the right secret (collection uses `apiSecretPay`, payout uses `apiSecretPayout` and tickets use `apiSecretTicket`).
 
 ## Error handling
 
@@ -129,11 +145,11 @@ try {
 
 ## Callback signature verification (timing-safe)
 
-`verifyCallback` / `client.verifyPayCallback` / `client.verifyPayoutCallback` / `client.verifyIssueTicketCallback` compute generically over "all fields except `sign`" (without hardcoding a field table) and use `crypto.timingSafeEqual` for a timing-safe comparison. Ticket-reply callbacks use `api_secret_pay`, the same secret as collection.
+`verifyCallback` / `client.verifyPayCallback` / `client.verifyPayoutCallback` / `client.verifyIssueTicketCallback` compute generically over "all fields except `sign`" (without hardcoding a field table) and use `crypto.timingSafeEqual` for a timing-safe comparison. Ticket-reply callbacks use `api_secret_ticket`. Deduplicate by `reply_id`.
 
 Collection/refund callbacks use `apiSecretPay`, payout callbacks use `apiSecretPayout`. On signature verification failure, **do not return a success acknowledgement**; the same order may be sent again. After successful processing, return **HTTP 200 + plain text `success`**, and the processing must be **idempotent**.
 
-A complete example (demonstrating both collection and payout once each, including idempotency and tampering counter-examples) is in [`examples/callback_verify.js`](./examples/callback_verify.js):
+A complete example (covering collection, payout and ticket replies, including idempotency and tampering counter-examples) is in [`examples/callback_verify.js`](./examples/callback_verify.js):
 
 ```bash
 node examples/callback_verify.js
@@ -154,10 +170,10 @@ const text = decidePayoutPrecheck(body, saved);
 ```bash
 node examples/pay_create.js       # Collection order creation + query
 node examples/payout_create.js    # Payout order creation + query + available banks query
-node examples/callback_verify.js  # Callback signature verification + idempotent processing + acknowledgement (collection + payout)
+node examples/callback_verify.js  # Callback signature verification + idempotent processing + acknowledgement (collection, payout and ticket replies)
 ```
 
-Credentials can be passed via environment variables: `PP_MERCHANT_NO` / `PP_API_KEY` / `PP_API_SECRET_PAY` / `PP_API_SECRET_PAYOUT` / `PP_BASE_URL`.
+Credentials can be passed via environment variables: `PP_MERCHANT_NO` / `PP_API_KEY` / `PP_API_SECRET_PAY` / `PP_API_SECRET_PAYOUT` / `PP_API_SECRET_TICKET` / `PP_BASE_URL`.
 
 ## Running the tests
 

@@ -9,6 +9,7 @@ var ExampleConfig = map[string]any{
 	"api_key":           "<YOUR_API_KEY>",
 	"api_secret_pay":    "<YOUR_API_SECRET_PAY>",
 	"api_secret_payout": "<YOUR_API_SECRET_PAYOUT>",
+	"api_secret_ticket": "<YOUR_API_SECRET_TICKET>",
 	"base_url":          "https://api.<service_domain>/api/open/v1",
 	"timeout_ms":        30000,
 }

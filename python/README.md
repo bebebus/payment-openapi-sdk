@@ -54,6 +54,22 @@ except TransportError as e:  # HTTP / 网络 / 超时
     print(e, e.status_code)
 ```
 
+## 仅接入工单
+
+接入 OpenAPI 1.5.0 时，在商户后台「安全中心 → OpenAPI 接入 → 工单密钥」分环境初始化 `api_secret_ticket`。沿用该环境的商户号和 API Key。工单创建、查询和回复验签只需要工单密钥，关联代付订单时也一样。`Config` 和 `Client.for_environment` 的 `api_secret_ticket` 参数均追加在末尾，原位置参数顺序不变。工单路径的 `call_raw` 始终使用配置中的工单密钥，忽略显式传入的 `secret`。缺少工单密钥时抛出 `ValueError`。
+
+```python
+import os
+
+tickets = Client.for_environment(
+    merchant_no=os.environ["MERCHANT_NO"],
+    api_key=os.environ["API_KEY"],
+    api_secret_ticket=os.environ["API_SECRET_TICKET"],
+    base_url=os.environ["API_BASE_URL"],
+)
+data = tickets.issue_ticket_query(ticket_no="WO202501010001")
+```
+
 ## 双环境与自定义基址
 
 | 环境 | 基址 |
@@ -96,7 +112,7 @@ config = Config(
 | `payout_receipt_query(..., inline=)` | `/merchant/payout/receipt/query` |
 | `payout_test_complete(result=, ...)` | `/merchant/payout/test/complete`（仅测试密钥） |
 
-工单（密钥 `api_secret_pay`，自动选用；对应代付单时也用此密钥）：
+工单（密钥 `api_secret_ticket`，自动选用；对应代付单时也用此密钥）：
 
 | 方法 | 端点 |
 |------|------|
@@ -124,7 +140,7 @@ ok   = verify_callback(callback, secret)  # 时序安全（hmac.compare_digest�
 
 ## 回调验签 + 处理
 
-见 [`examples/callback_verify.py`](examples/callback_verify.py)：解析原始 body → `client.verify_pay_callback` / `client.verify_payout_callback` / `client.verify_issue_ticket_callback`（或顶层 `verify_callback`，时序安全）→ 按 `status` 幂等处理（success/failed）→ 应答 **HTTP 200 + 纯文本 `success`**。代收/退款/工单回复回调用 `api_secret_pay`、代付回调用 `api_secret_payout`，示例各演示一次。验签失败不回成功；同一订单可能再次收到回调。处理务必幂等（同一订单可能多次回调）。
+参见[回调处理示例](examples/callback_verify.py)。代收和退款用 `client.verify_pay_callback`，代付用 `client.verify_payout_callback`，工单回复用 `client.verify_issue_ticket_callback`。按 `reply_id` 对工单回复去重。验签和业务处理成功后再返回 **HTTP 200 和纯文本 `success`**。
 
 ## 代付反查
 
